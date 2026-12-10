@@ -1,0 +1,171 @@
+use std::{path::Path, time::Instant};
+
+use image::RgbImage;
+use ndarray::Array4;
+use ort::{
+    environment::Environment,
+    session::{builder::GraphOptimizationLevel, Session},
+    value::TensorRef,
+};
+
+use crate::{
+    domain::{
+        geometry::{compute_aspect_and_shape, decode_yolo_pose, is_valid_plate_geometry, order_corners_clockwise},
+        normalizer::{disambiguate_plate, is_standard_eu_plate, is_standard_ua_plate, viterbi_decode_dstu},
+        types::{DetectionMode, PlateResult, PlateShape, Point2D, RecognizeResponse, TimingsMs},
+    },
+    error::AlprError,
+    inference::image_ops::{letterbox_pose_into, resize_direct_crop_into, warp_plate_to_ocr_into},
+};
+
+pub struct AlprWorker {
+    pose_sess: Session,
+    ocr_sess: Session,
+    pose_buf: Array4<f32>,
+    ocr_buf: Array4<f32>,
+    pub pose_hw: (usize, usize),
+    pub ocr_wh: (usize, usize),
+    det_conf: f32,
+    min_ocr_conf: f32,
+    crop_fallback_conf: f32,
+}
+
+fn build_session(env: &Environment, model_path: &Path, intra_threads: usize) -> Result<Session, AlprError> {
+    let mut builder = Session::builder(env)
+        .map_err(|e| AlprError::Inference(e.to_string()))?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(|e| AlprError::Inference(e.to_string()))?
+        .with_intra_threads(intra_threads)
+        .map_err(|e| AlprError::Inference(e.to_string()))?
+        .with_inter_threads(1)
+        .map_err(|e| AlprError::Inference(e.to_string()))?
+        .with_parallel_execution(false)
+        .map_err(|e| AlprError::Inference(e.to_string()))?;
+
+    #[cfg(feature = "openvino")]
+    {
+        builder = builder
+            .with_execution_providers([ort::execution_providers::OpenVINOExecutionProvider::default().build()])
+            .map_err(|e| AlprError::Inference(e.to_string()))?;
+    }
+
+    builder.commit_from_file(model_path).map_err(|e| AlprError::Inference(e.to_string()))
+}
+
+fn input_dims(sess: &Session) -> Vec<i64> {
+    sess.inputs()
+        .first()
+        .and_then(|i| i.dtype().tensor_shape())
+        .map(|s| s.iter().copied().collect())
+        .unwrap_or_default()
+}
+
+impl AlprWorker {
+    pub fn new(env: &Environment, pose_path: &Path, ocr_path: &Path, intra_threads: usize, det_conf: f32) -> Result<Self, AlprError> {
+        let pose_sess = build_session(env, pose_path, intra_threads)?;
+        let ocr_sess = build_session(env, ocr_path, intra_threads)?;
+        let ps = input_dims(&pose_sess);
+        let os = input_dims(&ocr_sess);
+        let pose_hw = (
+            ps.get(2).copied().filter(|&v| v > 0).unwrap_or(448) as usize,
+            ps.get(3).copied().filter(|&v| v > 0).unwrap_or(448) as usize,
+        );
+        let ocr_wh = (
+            os.get(2).copied().filter(|&v| v > 0).unwrap_or(144) as usize,
+            os.get(1).copied().filter(|&v| v > 0).unwrap_or(72) as usize,
+        );
+        let pose_buf = Array4::<f32>::zeros((1, 3, pose_hw.0, pose_hw.1));
+        let ocr_buf = Array4::<f32>::zeros((1, ocr_wh.1, ocr_wh.0, 3));
+        Ok(Self { pose_sess, ocr_sess, pose_buf, ocr_buf, pose_hw, ocr_wh, det_conf, min_ocr_conf: 0.52, crop_fallback_conf: 0.55 })
+    }
+
+    fn run_ocr_buf(&mut self) -> Result<(String, f32), AlprError> {
+        let inp = TensorRef::from_array_view(self.ocr_buf.view()).map_err(|e| AlprError::Inference(e.to_string()))?;
+        let outputs = self.ocr_sess.run(ort::inputs![inp]).map_err(|e| AlprError::Inference(e.to_string()))?;
+        let (_, probs) = outputs[0].try_extract_tensor::<f32>().map_err(|e| AlprError::Inference(e.to_string()))?;
+        Ok(viterbi_decode_dstu(probs))
+    }
+
+    fn recognize_warped_adaptive(&mut self, rgb: &RgbImage, corners: &[Point2D; 4]) -> Result<(String, f32), AlprError> {
+        warp_plate_to_ocr_into(rgb, corners, 0.0, 0.0, self.ocr_wh, &mut self.ocr_buf);
+        let (r1, p1) = self.run_ocr_buf()?;
+        let (_, _, canon1, _, _) = disambiguate_plate(&r1);
+        let std1 = is_standard_ua_plate(&canon1) || is_standard_eu_plate(&canon1);
+        if p1 < 0.82 || !std1 {
+            warp_plate_to_ocr_into(rgb, corners, 0.025, 0.035, self.ocr_wh, &mut self.ocr_buf);
+            let (r2, p2) = self.run_ocr_buf()?;
+            let (_, _, canon2, _, _) = disambiguate_plate(&r2);
+            let std2 = is_standard_ua_plate(&canon2) || is_standard_eu_plate(&canon2);
+            if (u8::from(std2), p2) > (u8::from(std1), p1) {
+                return Ok((r2, p2));
+            }
+        }
+        Ok((r1, p1))
+    }
+
+    pub fn recognize_image(&mut self, rgb: &RgbImage, force_crop: bool) -> Result<RecognizeResponse, AlprError> {
+        let t0 = Instant::now();
+        let (mut det_ms, mut warp_ms, mut ocr_ms) = (0.0f32, 0.0f32, 0.0f32);
+        let mut results = Vec::new();
+
+        if !force_crop {
+            let td0 = Instant::now();
+            let dets = {
+                let (scale, pad_xy) = letterbox_pose_into(rgb, self.pose_hw, &mut self.pose_buf);
+                let inp = TensorRef::from_array_view(self.pose_buf.view()).map_err(|e| AlprError::Inference(e.to_string()))?;
+                let outs = self.pose_sess.run(ort::inputs![inp]).map_err(|e| AlprError::Inference(e.to_string()))?;
+                let (shape, raw) = outs[0].try_extract_tensor::<f32>().map_err(|e| AlprError::Inference(e.to_string()))?;
+                let anchors = *shape.get(2).unwrap_or(&0) as usize;
+                decode_yolo_pose(raw, anchors, scale, pad_xy, self.det_conf, 0.45)
+            };
+            det_ms = td0.elapsed().as_secs_f32() * 1000.0;
+
+            for det in dets {
+                let tw0 = Instant::now();
+                let ordered = order_corners_clockwise(det.corners);
+                let (ratio, shape) = compute_aspect_and_shape(&ordered);
+                warp_ms += tw0.elapsed().as_secs_f32() * 1000.0;
+
+                if !is_valid_plate_geometry(det.bbox_xyxy, ratio) {
+                    continue;
+                }
+
+                let to0 = Instant::now();
+                let (raw_ocr, ocr_conf) = self.recognize_warped_adaptive(rgb, &ordered)?;
+                let (disp, dstu, canon, fuzzy, script) = disambiguate_plate(&raw_ocr);
+                ocr_ms += to0.elapsed().as_secs_f32() * 1000.0;
+
+                if canon.chars().count() >= 3 && ocr_conf >= self.min_ocr_conf {
+                    results.push(PlateResult {
+                        raw_ocr, display_plate: disp, dstu_cyrillic: dstu, canonical_key: canon, fuzzy_key: fuzzy,
+                        script, shape, aspect_ratio: (ratio * 1000.0).round() / 1000.0,
+                        det_confidence: det.conf, ocr_confidence: ocr_conf,
+                        bbox_xyxy: det.bbox_xyxy, corners_tl_tr_br_bl: ordered, detection_mode: DetectionMode::PoseDetector,
+                    });
+                }
+            }
+        }
+
+        if results.is_empty() {
+            let to0 = Instant::now();
+            resize_direct_crop_into(rgb, self.ocr_wh, &mut self.ocr_buf);
+            let (raw_ocr, ocr_conf) = self.run_ocr_buf()?;
+            let (disp, dstu, canon, fuzzy, script) = disambiguate_plate(&raw_ocr);
+            ocr_ms += to0.elapsed().as_secs_f32() * 1000.0;
+
+            if canon.chars().count() >= 2 && (force_crop || ocr_conf >= self.crop_fallback_conf) {
+                let (w, h) = (rgb.width() as f32, rgb.height() as f32);
+                results.push(PlateResult {
+                    raw_ocr, display_plate: disp, dstu_cyrillic: dstu, canonical_key: canon, fuzzy_key: fuzzy,
+                    script, shape: PlateShape::DirectCrop, aspect_ratio: w / h.max(1.0),
+                    det_confidence: 1.0, ocr_confidence: ocr_conf,
+                    bbox_xyxy: [0.0, 0.0, w, h], corners_tl_tr_br_bl: [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)],
+                    detection_mode: DetectionMode::DirectCropFallback,
+                });
+            }
+        }
+
+        let total_ms = t0.elapsed().as_secs_f32() * 1000.0;
+        Ok(RecognizeResponse { plates: results, timings_ms: TimingsMs { det_ms, warp_ms, ocr_ms, total_ms } })
+    }
+}
