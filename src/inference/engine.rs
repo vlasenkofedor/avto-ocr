@@ -86,6 +86,26 @@ impl AlprWorker {
         Ok(viterbi_decode_dstu(probs))
     }
 
+    fn run_ocr_batch(&mut self, rgb: &RgbImage, items: &[&[Point2D; 4]], pad_x: f32, pad_y: f32) -> Result<Vec<(String, f32)>, AlprError> {
+        let n = items.len();
+        let (tw, th) = self.ocr_wh;
+        let stride = th * tw * 3;
+        let mut batch = Array4::<f32>::zeros((n, th, tw, 3));
+        if let Some(dst) = batch.as_slice_mut() {
+            for (i, corners) in items.iter().enumerate() {
+                warp_plate_to_ocr_into(rgb, corners, pad_x, pad_y, self.ocr_wh, &mut self.ocr_buf);
+                if let Some(src) = self.ocr_buf.as_slice() {
+                    dst[i * stride..(i + 1) * stride].copy_from_slice(src);
+                }
+            }
+        }
+        let inp = TensorRef::from_array_view(batch.view()).map_err(|e| AlprError::Inference(e.to_string()))?;
+        let outputs = self.ocr_sess.run(ort::inputs![inp]).map_err(|e| AlprError::Inference(e.to_string()))?;
+        let (_, probs) = outputs[0].try_extract_tensor::<f32>().map_err(|e| AlprError::Inference(e.to_string()))?;
+        let per_plate = probs.len() / n.max(1);
+        Ok((0..n).map(|i| viterbi_decode_dstu(&probs[i * per_plate..(i + 1) * per_plate])).collect())
+    }
+
     fn recognize_warped_adaptive(&mut self, rgb: &RgbImage, corners: &[Point2D; 4]) -> Result<(String, f32), AlprError> {
         warp_plate_to_ocr_into(rgb, corners, 0.0, 0.0, self.ocr_wh, &mut self.ocr_buf);
         let (r1, p1) = self.run_ocr_buf()?;
@@ -120,21 +140,53 @@ impl AlprWorker {
             };
             det_ms = td0.elapsed().as_secs_f32() * 1000.0;
 
+            let tw0 = Instant::now();
+            let mut valid = Vec::with_capacity(dets.len());
             for det in dets {
-                let tw0 = Instant::now();
                 let ordered = order_corners_clockwise(det.corners);
                 let (ratio, shape) = compute_aspect_and_shape(&ordered);
-                warp_ms += tw0.elapsed().as_secs_f32() * 1000.0;
-
-                if !is_valid_plate_geometry(det.bbox_xyxy, ratio) {
-                    continue;
+                if is_valid_plate_geometry(det.bbox_xyxy, ratio) {
+                    valid.push((det, ordered, ratio, shape));
                 }
+            }
+            warp_ms = tw0.elapsed().as_secs_f32() * 1000.0;
 
-                let to0 = Instant::now();
-                let (raw_ocr, ocr_conf) = self.recognize_warped_adaptive(rgb, &ordered)?;
+            let to0 = Instant::now();
+            let mut ocr_reads: Vec<(String, f32)> = if valid.len() == 1 {
+                vec![self.recognize_warped_adaptive(rgb, &valid[0].1)?]
+            } else if valid.len() > 1 {
+                let refs: Vec<&[Point2D; 4]> = valid.iter().map(|v| &v.1).collect();
+                let mut first = self.run_ocr_batch(rgb, &refs, 0.0, 0.0)?;
+                let retry_idx: Vec<usize> = first
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, (r, p))| {
+                        let (_, _, c, _, _) = disambiguate_plate(r);
+                        let is_std = is_standard_ua_plate(&c) || is_standard_eu_plate(&c);
+                        if *p < 0.82 || !is_std { Some(i) } else { None }
+                    })
+                    .collect();
+                if !retry_idx.is_empty() {
+                    let retry_refs: Vec<&[Point2D; 4]> = retry_idx.iter().map(|&i| &valid[i].1).collect();
+                    let second = self.run_ocr_batch(rgb, &retry_refs, 0.025, 0.035)?;
+                    for (i, (r2, p2)) in retry_idx.into_iter().zip(second) {
+                        let (_, _, c1, _, _) = disambiguate_plate(&first[i].0);
+                        let (_, _, c2, _, _) = disambiguate_plate(&r2);
+                        let std1 = is_standard_ua_plate(&c1) || is_standard_eu_plate(&c1);
+                        let std2 = is_standard_ua_plate(&c2) || is_standard_eu_plate(&c2);
+                        if (u8::from(std2), p2) > (u8::from(std1), first[i].1) {
+                            first[i] = (r2, p2);
+                        }
+                    }
+                }
+                first
+            } else {
+                Vec::new()
+            };
+            ocr_ms = to0.elapsed().as_secs_f32() * 1000.0;
+
+            for ((det, ordered, ratio, shape), (raw_ocr, ocr_conf)) in valid.into_iter().zip(ocr_reads.drain(..)) {
                 let (disp, dstu, canon, fuzzy, script) = disambiguate_plate(&raw_ocr);
-                ocr_ms += to0.elapsed().as_secs_f32() * 1000.0;
-
                 if canon.chars().count() >= 3 && ocr_conf >= self.min_ocr_conf {
                     results.push(PlateResult {
                         raw_ocr, display_plate: disp, dstu_cyrillic: dstu, canonical_key: canon, fuzzy_key: fuzzy,
