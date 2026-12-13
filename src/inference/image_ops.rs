@@ -1,4 +1,4 @@
-use image::{imageops::FilterType, RgbImage};
+use image::RgbImage;
 use ndarray::Array4;
 
 use crate::domain::{geometry::expand_quad_outward, types::Point2D};
@@ -64,32 +64,38 @@ fn solve_homography(dst: [Point2D; 4], src: [Point2D; 4]) -> [f32; 9] {
     ]
 }
 
-/// Letterbox RGB image into pre-allocated NCHW (1, 3, H, W) f32 [0..1] with 114/255 gray padding.
+/// Fused single-pass bilinear resize + normalize [0..1] + HWC->NCHW into pre-allocated buffer (zero temp allocations).
 pub fn letterbox_pose_into(rgb: &RgbImage, target_hw: (usize, usize), out: &mut Array4<f32>) -> (f32, (f32, f32)) {
     let (th, tw) = target_hw;
-    let (w, h) = (rgb.width() as f32, rgb.height() as f32);
+    let (sw, sh) = (rgb.width() as usize, rgb.height() as usize);
+    let (w, h) = (sw as f32, sh as f32);
     let scale = (th as f32 / h).min(tw as f32 / w);
-    let nw = ((w * scale).round() as u32).max(1);
-    let nh = ((h * scale).round() as u32).max(1);
+    let nw = ((w * scale).round() as usize).max(1);
+    let nh = ((h * scale).round() as usize).max(1);
 
-    let resized = image::imageops::resize(rgb, nw, nh, FilterType::Triangle);
     let left = ((tw as f32 - nw as f32) * 0.5 - 0.1).round().max(0.0) as usize;
     let top = ((th as f32 - nh as f32) * 0.5 - 0.1).round().max(0.0) as usize;
 
     out.fill(114.0 / 255.0);
     let slice = out.as_slice_mut().unwrap_or(&mut []);
     let plane = th * tw;
-    let raw = resized.as_raw();
-    let (nw_u, nh_u) = (nw as usize, nh as usize);
-    for y in 0..nh_u.min(th.saturating_sub(top)) {
-        let dy = top + y;
-        for x in 0..nw_u.min(tw.saturating_sub(left)) {
-            let dx = left + x;
-            let si = (y * nw_u + x) * 3;
-            let di = dy * tw + dx;
-            slice[di] = raw[si] as f32 / 255.0;
-            slice[plane + di] = raw[si + 1] as f32 / 255.0;
-            slice[2 * plane + di] = raw[si + 2] as f32 / 255.0;
+    let raw = rgb.as_raw();
+    let inv_255 = 1.0f32 / 255.0;
+    let sx_step = w / nw as f32;
+    let sy_step = h / nh as f32;
+    let y_lim = nh.min(th.saturating_sub(top));
+    let x_lim = nw.min(tw.saturating_sub(left));
+
+    for y in 0..y_lim {
+        let sy = (y as f32 + 0.5) * sy_step - 0.5;
+        let dy_off = (top + y) * tw + left;
+        for x in 0..x_lim {
+            let sx = (x as f32 + 0.5) * sx_step - 0.5;
+            let px = sample_bilinear_clamped(raw, sw, sh, sx, sy);
+            let di = dy_off + x;
+            slice[di] = px[0] * inv_255;
+            slice[plane + di] = px[1] * inv_255;
+            slice[2 * plane + di] = px[2] * inv_255;
         }
     }
     (scale, (left as f32, top as f32))
@@ -129,12 +135,24 @@ pub fn warp_plate_to_ocr_into(
     }
 }
 
+/// Fused bilinear resize into pre-allocated NHWC (1, H, W, 3) f32 [0..255] without temp image allocation.
 pub fn resize_direct_crop_into(rgb: &RgbImage, target_wh: (usize, usize), out: &mut Array4<f32>) {
     let (tw, th) = target_wh;
-    let resized = image::imageops::resize(rgb, tw as u32, th as u32, FilterType::Triangle);
+    let (sw, sh) = (rgb.width() as usize, rgb.height() as usize);
+    let raw = rgb.as_raw();
+    let sx_step = sw as f32 / tw as f32;
+    let sy_step = sh as f32 / th as f32;
     if let Some(dst) = out.as_slice_mut() {
-        for (d, s) in dst.iter_mut().zip(resized.as_raw().iter()) {
-            *d = *s as f32;
+        for y in 0..th {
+            let sy = (y as f32 + 0.5) * sy_step - 0.5;
+            for x in 0..tw {
+                let sx = (x as f32 + 0.5) * sx_step - 0.5;
+                let px = sample_bilinear_clamped(raw, sw, sh, sx, sy);
+                let di = (y * tw + x) * 3;
+                dst[di] = px[0];
+                dst[di + 1] = px[1];
+                dst[di + 2] = px[2];
+            }
         }
     }
 }
