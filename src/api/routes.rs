@@ -34,6 +34,8 @@ pub struct RecognizeQuery {
 pub struct StreamQuery {
     #[serde(default = "default_cam")]
     pub camera_id: String,
+    #[serde(default)]
+    pub frame_id: Option<u64>,
 }
 
 fn default_cam() -> String {
@@ -195,6 +197,8 @@ pub async fn stream_frame(
     };
     record_outcome(
         &pool,
-        pool.recognize_stream(rgb, query.camera_id).await.map(Json),
+        pool.recognize_stream(rgb, query.camera_id, query.frame_id)
+            .await
+            .map(Json),
     )
 }

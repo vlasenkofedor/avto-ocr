@@ -17,6 +17,7 @@ const PROB_LEN: usize = MAX_PLATE_SLOTS * ALPHABET.len();
 const MAX_CAMERAS: usize = 256;
 const MAX_TRACKS_PER_CAMERA: usize = 64;
 const CAMERA_IDLE_TTL: Duration = Duration::from_secs(300);
+const LOCKED_REVALIDATE_INTERVAL: u32 = 10;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TrackedPlate {
@@ -30,9 +31,19 @@ pub struct TrackedPlate {
 #[derive(Debug, Clone, Serialize)]
 pub struct StreamFrameResponse {
     pub camera_id: String,
+    pub frame_id: Option<u64>,
+    pub out_of_order_dropped: bool,
     pub tracks: Vec<TrackedPlate>,
     pub ocr_skipped_count: usize,
     pub timings_ms: TimingsMs,
+}
+
+pub struct TrackMatch {
+    pub track_id: u64,
+    pub hits: u32,
+    pub skip_ocr: bool,
+    pub is_revalidation: bool,
+    pub cached_plate: Option<PlateResult>,
 }
 
 #[derive(Debug, Clone)]
@@ -87,6 +98,7 @@ pub struct CameraTracker {
     next_id: u64,
     tracks: Vec<Track>,
     last_seen: Instant,
+    last_frame_id: Option<u64>,
 }
 
 impl Default for CameraTracker {
@@ -95,16 +107,30 @@ impl Default for CameraTracker {
             next_id: 1,
             tracks: Vec::new(),
             last_seen: Instant::now(),
+            last_frame_id: None,
         }
     }
 }
 
 impl CameraTracker {
-    /// Matches detections to active tracks (IoU >= 0.30). Returns (track_id, hits, locked, cached_plate).
-    pub fn match_detections(
-        &mut self,
-        bboxes: &[[f32; 4]],
-    ) -> Vec<(u64, u32, bool, Option<PlateResult>)> {
+    /// Returns false if `frame_id` is stale/out-of-order (`<= last_frame_id`).
+    pub fn accept_frame_id(&mut self, frame_id: Option<u64>) -> bool {
+        self.last_seen = Instant::now();
+        if let Some(fid) = frame_id {
+            if let Some(prev) = self.last_frame_id
+                && fid <= prev
+            {
+                return false;
+            }
+            self.last_frame_id = Some(fid);
+        }
+        true
+    }
+
+    /// Matches detections to active tracks (IoU >= 0.30).
+    /// Any locked track that disappeared for >= 1 frame (`misses >= 2`) is unlocked & reset
+    /// to prevent a newly arriving vehicle from inheriting a previous vehicle's plate.
+    pub fn match_detections(&mut self, bboxes: &[[f32; 4]]) -> Vec<TrackMatch> {
         self.last_seen = Instant::now();
         for t in &mut self.tracks {
             t.misses += 1;
@@ -125,12 +151,35 @@ impl CameraTracker {
             if let Some((idx, _)) = best {
                 matched_track_idx[idx] = true;
                 let t = &mut self.tracks[idx];
+                let had_gap = t.misses >= 2;
                 t.bbox_xyxy = bb;
                 t.misses = 0;
+                if had_gap && t.locked {
+                    t.locked = false;
+                    t.hits = 0;
+                    t.weight_sum = 0.0;
+                    t.log_probs.fill(0.0);
+                    t.last_plate = None;
+                }
                 if t.locked {
                     t.hits = t.hits.saturating_add(1);
+                    let is_reval = t.hits.is_multiple_of(LOCKED_REVALIDATE_INTERVAL);
+                    out.push(TrackMatch {
+                        track_id: t.id,
+                        hits: t.hits,
+                        skip_ocr: !is_reval,
+                        is_revalidation: is_reval,
+                        cached_plate: t.last_plate.clone(),
+                    });
+                } else {
+                    out.push(TrackMatch {
+                        track_id: t.id,
+                        hits: t.hits,
+                        skip_ocr: false,
+                        is_revalidation: false,
+                        cached_plate: t.last_plate.clone(),
+                    });
                 }
-                out.push((t.id, t.hits, t.locked, t.last_plate.clone()));
             } else {
                 let id = self.next_id;
                 self.next_id = self.next_id.wrapping_add(1).max(1);
@@ -138,7 +187,13 @@ impl CameraTracker {
                     self.tracks.push(Track::new(id, bb));
                     matched_track_idx.push(true);
                 }
-                out.push((id, 0, false, None));
+                out.push(TrackMatch {
+                    track_id: id,
+                    hits: 0,
+                    skip_ocr: false,
+                    is_revalidation: false,
+                    cached_plate: None,
+                });
             }
         }
         self.tracks.retain(|t| t.misses <= 8);
@@ -157,6 +212,33 @@ impl CameraTracker {
         shape: PlateShape,
     ) -> Option<TrackedPlate> {
         let track = self.tracks.iter_mut().find(|t| t.id == track_id)?;
+        if track.locked {
+            let (fresh_raw, fresh_conf) = viterbi_decode_dstu(probs);
+            let (_, _, fresh_canon, _, _) = disambiguate_plate(&fresh_raw);
+            if let Some(prev) = &track.last_plate
+                && fresh_conf >= 0.70
+                && !fresh_canon.is_empty()
+                && fresh_canon != prev.canonical_key
+            {
+                track.locked = false;
+                track.hits = 0;
+                track.weight_sum = 0.0;
+                track.log_probs.fill(0.0);
+                track.last_plate = None;
+            } else {
+                let mut plate = track.last_plate.clone()?;
+                plate.bbox_xyxy = bbox_xyxy;
+                plate.corners_tl_tr_br_bl = corners;
+                plate.det_confidence = det_conf;
+                return Some(TrackedPlate {
+                    track_id,
+                    hits: track.hits,
+                    locked: true,
+                    ocr_skipped: false,
+                    plate,
+                });
+            }
+        }
         let w = det_conf.clamp(0.1, 1.0);
         for (dst, &p) in track.log_probs.iter_mut().zip(probs.iter().take(PROB_LEN)) {
             *dst += w * p.max(1e-7).ln();
@@ -275,7 +357,7 @@ mod tests {
 
         let m1 = tr.match_detections(&[bb]);
         let r1 = tr.update_track_ocr(
-            m1[0].0,
+            m1[0].track_id,
             &one_hot_plate("KA12O4BB", 0.55),
             0.70,
             bb,
@@ -289,7 +371,7 @@ mod tests {
 
         let m2 = tr.match_detections(&[bb]);
         let _ = tr.update_track_ocr(
-            m2[0].0,
+            m2[0].track_id,
             &one_hot_plate("KA1204BB", 0.99),
             0.98,
             bb,
@@ -300,7 +382,7 @@ mod tests {
 
         let m3 = tr.match_detections(&[bb]);
         let r3 = tr.update_track_ocr(
-            m3[0].0,
+            m3[0].track_id,
             &one_hot_plate("KA1204BB", 0.99),
             0.98,
             bb,
@@ -316,10 +398,13 @@ mod tests {
 
         // Frame 4: already locked -> Early Exit skips OCR and increments hits!
         let m4 = tr.match_detections(&[bb]);
-        assert_eq!(m4[0].1, 4);
-        assert!(m4[0].2);
+        assert_eq!(m4[0].hits, 4);
+        assert!(m4[0].skip_ocr);
         assert_eq!(
-            m4[0].3.as_ref().map(|p| p.display_plate.as_str()),
+            m4[0]
+                .cached_plate
+                .as_ref()
+                .map(|p| p.display_plate.as_str()),
             Some("KA1204BB")
         );
     }
@@ -332,8 +417,108 @@ mod tests {
         let b3 = [400.0, 10.0, 500.0, 40.0];
         let matched = tr.match_detections(&[b1, b2, b3]);
         assert_eq!(matched.len(), 3);
-        assert_ne!(matched[0].0, matched[1].0);
-        assert_ne!(matched[1].0, matched[2].0);
+        assert_ne!(matched[0].track_id, matched[1].track_id);
+        assert_ne!(matched[1].track_id, matched[2].track_id);
+    }
+
+    #[test]
+    fn vehicle_swap_after_gap_invalidates_locked_track() {
+        let mut tr = CameraTracker::default();
+        let bb = [100.0, 100.0, 300.0, 150.0];
+        let c = [
+            (100.0, 100.0),
+            (300.0, 100.0),
+            (300.0, 150.0),
+            (100.0, 150.0),
+        ];
+        for _ in 0..3 {
+            let m = tr.match_detections(&[bb]);
+            let _ = tr.update_track_ocr(
+                m[0].track_id,
+                &one_hot_plate("AA1111BB", 0.99),
+                0.98,
+                bb,
+                c,
+                4.0,
+                PlateShape::WideSingleLine,
+            );
+        }
+        // 1 empty frame (car A leaves) -> car B arrives at same bbox
+        let _ = tr.match_detections(&[]);
+        let m_new = tr.match_detections(&[bb]);
+        assert!(
+            !m_new[0].skip_ocr,
+            "Locked track must reset after any absence gap"
+        );
+        let r_b = tr.update_track_ocr(
+            m_new[0].track_id,
+            &one_hot_plate("BC9999EE", 0.99),
+            0.98,
+            bb,
+            c,
+            4.0,
+            PlateShape::WideSingleLine,
+        );
+        assert_eq!(
+            r_b.as_ref().map(|x| x.plate.canonical_key.as_str()),
+            Some("BC9999EE")
+        );
+    }
+
+    #[test]
+    fn locked_track_revalidates_periodically_on_zero_gap_swap() {
+        let mut tr = CameraTracker::default();
+        let bb = [100.0, 100.0, 300.0, 150.0];
+        let c = [
+            (100.0, 100.0),
+            (300.0, 100.0),
+            (300.0, 150.0),
+            (100.0, 150.0),
+        ];
+        for _ in 0..3 {
+            let m = tr.match_detections(&[bb]);
+            let _ = tr.update_track_ocr(
+                m[0].track_id,
+                &one_hot_plate("AA1111BB", 0.99),
+                0.98,
+                bb,
+                c,
+                4.0,
+                PlateShape::WideSingleLine,
+            );
+        }
+        let mut reval_match = None;
+        for _ in 4..=10 {
+            let m = tr.match_detections(&[bb]);
+            if m[0].is_revalidation {
+                reval_match = Some(m);
+            }
+        }
+        let m10 = reval_match.expect("hit 10 must trigger periodic revalidation");
+        assert!(!m10[0].skip_ocr);
+        let r_swap = tr.update_track_ocr(
+            m10[0].track_id,
+            &one_hot_plate("KA7777TT", 0.99),
+            0.98,
+            bb,
+            c,
+            4.0,
+            PlateShape::WideSingleLine,
+        );
+        assert_eq!(
+            r_swap.as_ref().map(|x| x.plate.canonical_key.as_str()),
+            Some("KA7777TT")
+        );
+        assert_eq!(r_swap.as_ref().map(|x| x.locked), Some(false));
+    }
+
+    #[test]
+    fn rejects_stale_out_of_order_frame_id() {
+        let mut tr = CameraTracker::default();
+        assert!(tr.accept_frame_id(Some(10)));
+        assert!(!tr.accept_frame_id(Some(10)));
+        assert!(!tr.accept_frame_id(Some(9)));
+        assert!(tr.accept_frame_id(Some(11)));
     }
 
     #[test]

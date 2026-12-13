@@ -22,10 +22,10 @@
 | 🧠 | **Low Memory Usage** | **`~114 MB`** Peak RSS (`1×1` worker), **`313 MB`** Peak RSS (`2×2` workers under 1,000-req load) |
 | ⚡ | **Fast CPU Inference** | **`22.01 ms`** mean server inference (`14.56 ms` detect + `7.45 ms` OCR) — **`40.6 req/s`** (1 client) / **`79.4 req/s`** (4 clients, `2×2`) / **`163.0 req/s`** (`448×256` 16:9, `4×1`) / **`257.9 req/s`** crop-only (`?crop=true`) |
 | 🇺🇦 | **UA-Focused ALPR (DSTU 4278:2021 & MVS 2026 + Latin/EU Formats)** | **`97.73%`** E2E Exact Match (`1,292/1,322` labeled hard-case imgs), **`99.59%`** OCR Exact Match (`0.066%` CER / `99.934%` char acc) on modern UA plates; native Cyrillic + Latin + 12-homoglyph disambiguation, 2-line/square, transit, EV, diplomatic & custom plates |
-| 📡 | **Production Observability & CI** | Prometheus `GET /metrics` (stage latencies, in-flight, accept/reject counters, active tracks), bounded `StreamRegistry` (`256` cams / `300s` TTL), decompression-bomb protection, and GitHub Actions CI (`fmt`, `clippy -D warnings`, `test`, HTTP smoke) |
+| 📡 | **Production Observability & CI** | Prometheus `GET /metrics` histograms (`alpr_request_duration_ms`, `alpr_pool_wait_ms`, `alpr_stage_detect_ms`, `alpr_stage_ocr_ms`), per-camera frame ordering (`frame_id`), vehicle-swap lock invalidation, bounded `StreamRegistry` (`256` cams / `300s` TTL), and GitHub Actions CI |
 
-- **Audited Commits:** `21bde4a` (initial audit) → `0412112` (tracker fix + Stage 2 technical evidence, `2026-12-13`)
-- **Audit Artifacts:** [docs/benchmark/ALPR_BENCHMARK_AUDIT.md](docs/benchmark/ALPR_BENCHMARK_AUDIT.md) | [benchmarks/audit_2026_12_13.json](benchmarks/audit_2026_12_13.json) | [benchmarks/stage2_evidence_2026_12_13.json](benchmarks/stage2_evidence_2026_12_13.json)
+- **Scope:** CPU-optimized, production-oriented Rust ALPR engine for Ukrainian license plates (with Latin / EU-format support).
+- **Audit Reports:** [ALPR_BENCHMARK_AUDIT_V2.md](docs/benchmark/ALPR_BENCHMARK_AUDIT_V2.md) *(current)* | [ALPR_BENCHMARK_AUDIT.md](docs/benchmark/ALPR_BENCHMARK_AUDIT.md) *(historical baseline `21bde4a`)* | [audit_v2_2026_12_13.json](benchmarks/audit_v2_2026_12_13.json) | [stage2_evidence_2026_12_13.json](benchmarks/stage2_evidence_2026_12_13.json)
 
 ---
 
@@ -36,7 +36,7 @@ Evidence labels: `MEASURED` (reproduced on current commit & dataset), `REPORTED`
 | Metric | Result | Evaluation Scope | Status |
 |---|---:|---|---|
 | 🎯 **UA End-to-End Exact Match** | **97.73%** (`1,292/1,322`, 95% CI `[96.78, 98.41]`) | `false_negatives/manifest.csv` (5 labeled hard-case categories, `POST /recognize`, strict EU filter) | `MEASURED` |
-| 🔍 **Hard-Condition Accepted Rate** | **95.67%** (`287/300`, 95% CI `[92.73, 97.45]`) | `false_negatives/06_hard_conditions` (no text GT, `POST /recognize`) | `MEASURED` |
+| 🔍 **Hard-Condition Accepted Rate** | **72.33%** (`217/300`, 95% CI `[67.01, 77.09]`) | `false_negatives/06_hard_conditions` (no text GT; strict EU filter rejects low-conf noise; baseline `21bde4a` was `95.67%`) | `MEASURED` |
 | 🔤 **OCR Exact Match (Modern UA)** | **99.59%** (`2,409/2,419` unseen, CI `[99.24, 99.78]`; **`0.066%` CER**) | `test_ocr_2025`: `0` exact image duplicates; `34/2,453` (`1.39%`) plate-string overlaps; separate unseen-plate eval (`2,419` imgs) | `MEASURED` |
 | 📐 **Detector Quality (`UA val`, `A16W8`)** | **P `93.30%` / R `97.15%`** (`mIoU 0.899`, `0.0756 FP/img`) | `2,461` imgs (`2,665` GT boxes, `IoU ≥ 0.50`, `conf ≥ 0.25`); PyTorch `mAP@50 = 97.22%`, `mAP@50:95 = 80.06%` (`REPORTED`) | `MEASURED` |
 | 🇨🇳 **CCPD Stress Detector Recall** | **100.0%** (`700/700` across 7×100 subsets, `v2.2 A16W8`) | Foreign-domain Chinese plates (detector only; separate historical `test_ccpd_hard` `800` imgs `v2 INT8` = `99.88%` `REPORTED`) | `MEASURED` |
@@ -62,23 +62,23 @@ Evaluated on live `POST /recognize` (`workers=2, intra_threads=2`). **Accepted R
 | `02_two_lines` | 122 | 122 | 100.00% `[96.95, 100.00]` | 117 | **95.90%** `[90.76, 98.24]` |
 | `03_transit` | 300 | 300 | 100.00% `[98.74, 100.00]` | 293 | **97.67%** `[95.26, 98.87]` |
 | `04_old_standard` | 300 | 300 | 100.00% `[98.74, 100.00]` | 298 | **99.33%** `[97.60, 99.82]` |
-| `05_custom` | 300 | 298 | 99.33% `[97.60, 99.82]` | 284 | **94.67%** `[91.51, 96.69]` |
-| **Weighted Aggregate (baseline audit `21bde4a`)** | **1,322** | **1,320** | **99.85%** `[99.45, 99.96]` | **1,291** | **97.66%** `[96.69, 98.34]` |
-| **Weighted Aggregate (strict EU filter, current)** | **1,322** | **1,320** | **99.85%** `[99.45, 99.96]` | **1,292** | **97.73%** `[96.78, 98.41]` |
-| `06_hard_conditions` *(no text GT)* | 300 | 287 | **95.67%** `[92.73, 97.45]` | N/A | No text ground truth |
+| `05_custom` | 300 | 298 | 99.33% `[97.60, 99.82]` | **285** | **95.00%** `[91.92, 96.95]` |
+| **Weighted Aggregate (current, strict EU filter)** | **1,322** | **1,320** | **99.85%** `[99.45, 99.96]` | **1,292** | **97.73%** `[96.78, 98.41]` |
+| *Historical baseline (`21bde4a`)* | *1,322* | *1,320* | *99.85%* | *1,291* | *97.66% `[96.69, 98.34]`* |
+| `06_hard_conditions` *(no text GT)* | 300 | **217** | **72.33%** `[67.01, 77.09]` | N/A | No text ground truth *(strict Anti-FP rejects low-conf noise)* |
 
 ### 1.2 End-to-End Failure Stage Decomposition (`1,322` Labeled Images, `MEASURED`)
 
-Exact attribution of all `31` non-exact-match outcomes (`1,291 / 1,320 = 97.80%` conditional exact match among accepted detections):
+Exact attribution of all `30` non-exact-match outcomes (`1,292 / 1,320 = 97.88%` conditional exact match among accepted results):
 
 | Pipeline Stage | Failures | Share of `1,322` | Notes |
 |---|---:|---:|---|
 | Raw detector miss (`conf < 0.25`) | **0** | 0.00% | Detector localized a plate candidate on all `1,322/1,322` labeled images |
 | Geometry / aspect gate rejection | **0** | 0.00% | Zero valid plates rejected by geometry filter |
 | Joint Anti-FP Gate rejection | **2** | 0.15% | Both in `05_custom` (detected by YOLO, filtered by non-standard `ocr_conf`/`entropy` gate) |
-| OCR decoding error (incl. warp/crop) | **29** | 2.19% | Character substitution/insertion/deletion on accepted detections |
+| OCR decoding error (incl. warp/crop) | **28** | 2.12% | Character substitution/insertion/deletion on accepted results *(down from `29` in `21bde4a`)* |
 | Character normalization error | **0** | 0.00% | Zero cases where raw OCR matched GT but normalization corrupted it |
-| **Total Non-Exact Outcomes** | **31** | **2.34%** | `1,291` exact matches + `31` failures = `1,322` |
+| **Total Non-Exact Outcomes** | **30** | **2.27%** | `1,292` exact matches + `30` failures = `1,322` |
 
 ### 1.3 OCR Character-Level Metrics & Strict vs Normalized Exact Match (`MEASURED`)
 
@@ -147,7 +147,7 @@ CCPD contains **Chinese license plates** outside the UA/EU OCR alphabet. Do **no
 Four distinct operations must **not** be conflated: **(1)** Recognition accepted by HTTP gate → **(2)** Valid UA/EU format match → **(3)** External whitelist match → **(4)** Barrier authorization. This server implements **(1)** and **(2)** and outputs `canonical_key` / `fuzzy_key`; **(3)** and **(4)** are external.
 
 - **Single-Frame Anti-FP Gate (`src/domain/normalizer.rs`):** Strict UA DSTU matches require `det_conf ≥ 0.25`, `ocr_conf ≥ 0.42`, `len ≥ 6`; all other reads (structured EU formats & custom plates) require `det_conf ≥ 0.35`, `ocr_conf ≥ 0.60`, `mean_entropy ≤ 1.25`, `len ≥ 3`.
-- **Temporal Tracking (`POST /stream/frame`):** IoU tracking + weighted log-probability fusion + lock after `≥3` consecutive frames (`conf ≥ 0.96`), bounded to `256` active cameras (`300s` idle TTL + LRU eviction) and `64` tracks/camera.
+- **Temporal Tracking (`POST /stream/frame`):** Per-camera serialized execution (`tokio::sync::Mutex` per `camera_id`, parallel across different cameras), monotonic `frame_id` out-of-order rejection, IoU tracking + weighted log-probability fusion + lock after `≥3` consecutive frames (`conf ≥ 0.96`). To prevent vehicle-swap plate inheritance, **any absence gap (`≥1` missed frame) invalidates the lock**, and continuous locked tracks run **periodic OCR revalidation every 10 frames**. Bounded to `256` active cameras (`300s` idle TTL + LRU eviction) and `64` tracks/camera.
 
 ### Negative Scenarios & Unsupported-Domain Acceptance Rate (`MEASURED` / `NOT MEASURED`)
 
@@ -217,9 +217,9 @@ Max request body: **`16 MiB`** (`DefaultBodyLimit::max(16 * 1024 * 1024)`). Acce
 | Endpoint | Purpose | Status Codes | Status |
 |---|---|---|---|
 | `GET /health` | Readiness, worker config, `in_flight`, active cameras/tracks, Linux SoC thermal state | `200 OK` | Implemented |
-| `GET /metrics` | Prometheus text exposition metrics (requests, 4xx/5xx, in-flight, stage latency, rejections, tracks) | `200 OK` | Implemented |
+| `GET /metrics` | Prometheus histograms (`alpr_request_duration_ms`, `alpr_pool_wait_ms`, `alpr_stage_detect_ms`, `alpr_stage_ocr_ms`) & counters | `200 OK` | Implemented |
 | `POST /recognize[?crop=true]` | Single-image detection + OCR + normalization (`?crop=true` skips YOLO) | `200 OK`, `400 Bad Request`, `500 Internal Error` | Implemented |
-| `POST /stream/frame?camera_id=<id>` | Multi-frame IoU tracking + temporal logit fusion + 3-frame lock (`camera_id`: `1..=128` B) | `200 OK`, `400 Bad Request`, `500 Internal Error` | Implemented |
+| `POST /stream/frame?camera_id=<id>[&frame_id=<u64>]` | Per-camera serialized IoU tracking, monotonic `frame_id` guard, gap-reset & periodic revalidation (`camera_id`: `1..=128` B) | `200 OK`, `400 Bad Request`, `500 Internal Error` | Implemented |
 
 <details>
 <summary>Example JSON responses (<code>GET /health</code> &amp; <code>POST /recognize</code>)</summary>

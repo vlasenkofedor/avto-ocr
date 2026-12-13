@@ -1,0 +1,101 @@
+{
+  "generated_utc": "2026-12-13T19:20:49Z",
+  "e2e_categories": {
+    "01_homoglyphs": {
+      "n": 300,
+      "accepted": 300,
+      "accepted_pct": 100.0,
+      "accepted_ci": [
+        98.74,
+        100.0
+      ],
+      "exact": 299,
+      "exact_pct": 99.67,
+      "exact_ci": [
+        98.14,
+        99.94
+      ]
+    },
+    "02_two_lines": {
+      "n": 122,
+      "accepted": 122,
+      "accepted_pct": 100.0,
+      "accepted_ci": [
+        96.95,
+        100.0
+      ],
+      "exact": 117,
+      "exact_pct": 95.9,
+      "exact_ci": [
+        90.76,
+        98.24
+      ]
+    },
+    "03_transit": {
+      "n": 300,
+      "accepted": 300,
+      "accepted_pct": 100.0,
+      "accepted_ci": [
+        98.74,
+        100.0
+      ],
+      "exact": 293,
+      "exact_pct": 97.67,
+      "exact_ci": [
+        95.26,
+        98.87
+      ]
+    },
+    "04_old_standard": {
+      "n": 300,
+      "accepted": 300,
+      "accepted_pct": 100.0,
+      "accepted_ci": [
+        98.74,
+        100.0
+      ],
+      "exact": 298,
+      "exact_pct": 99.33,
+      "exact_ci": [
+        97.6,
+        99.82
+      ]
+    },
+    "05_custom": {
+      "n": 300,
+      "accepted": 298,
+      "accepted_pct": 99.33,
+      "accepted_ci": [
+        97.6,
+        99.82
+      ],
+      "exact": 285,
+      "exact_pct": 95.0,
+      "exact_ci": [
+        91.92,
+        96.95
+      ]
+    },
+    "06_hard_conditions": {
+      "n": 300,
+      "accepted": 217,
+      "accepted_pct": 72.33,
+      "accepted_ci": [
+        67.01,
+        77.09
+      ],
+      "exact": null,
+      "exact_pct": null,
+      "exact_ci": null
+    }
+  },
+  "e2e_failure_decomposition": {
+    "total_labeled": 1322,
+    "exact_match": 1292,
+    "detector_miss": 0,
+    "geometry_gate_rejected": 0,
+    "anti_fp_gate_rejected": 2,
+    "ocr_decoding_error": 28,
+    "normalization_error": 0
+  }
+}

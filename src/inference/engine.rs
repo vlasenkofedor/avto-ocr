@@ -338,10 +338,32 @@ impl AlprWorker {
         &mut self,
         rgb: &RgbImage,
         camera_id: &str,
+        frame_id: Option<u64>,
         registry: &StreamRegistry,
         metrics: &ServerMetrics,
     ) -> Result<StreamFrameResponse, AlprError> {
         let t0 = Instant::now();
+        let accepted_order = registry
+            .with_camera(camera_id, |tr| tr.accept_frame_id(frame_id))
+            .ok_or(AlprError::PoolClosed)?;
+        if !accepted_order {
+            metrics
+                .out_of_order_dropped
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Ok(StreamFrameResponse {
+                camera_id: camera_id.to_string(),
+                frame_id,
+                out_of_order_dropped: true,
+                tracks: Vec::new(),
+                ocr_skipped_count: 0,
+                timings_ms: TimingsMs {
+                    det_ms: 0.0,
+                    warp_ms: 0.0,
+                    ocr_ms: 0.0,
+                    total_ms: t0.elapsed().as_secs_f32() * 1000.0,
+                },
+            });
+        }
         let td0 = Instant::now();
         let dets = {
             let (scale, pad_xy) = letterbox_pose_into(rgb, self.pose_hw, &mut self.pose_buf);
@@ -383,22 +405,27 @@ impl AlprWorker {
         let mut tracks = Vec::with_capacity(valid.len());
         let mut ocr_skipped_count = 0usize;
         let mut rej_fp = 0usize;
-        for ((det, ordered, ratio, shape), (tid, hits, is_locked, cached)) in
-            valid.into_iter().zip(matches)
-        {
-            if is_locked && let Some(mut plate) = cached {
+        for ((det, ordered, ratio, shape), m) in valid.into_iter().zip(matches) {
+            if m.skip_ocr
+                && let Some(mut plate) = m.cached_plate
+            {
                 plate.bbox_xyxy = det.bbox_xyxy;
                 plate.corners_tl_tr_br_bl = ordered;
                 plate.det_confidence = det.conf;
                 ocr_skipped_count += 1;
                 tracks.push(TrackedPlate {
-                    track_id: tid,
-                    hits,
+                    track_id: m.track_id,
+                    hits: m.hits,
                     locked: true,
                     ocr_skipped: true,
                     plate,
                 });
                 continue;
+            }
+            if m.is_revalidation {
+                metrics
+                    .locked_revalidations
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
             warp_plate_to_ocr_into(rgb, &ordered, 0.0, 0.0, self.ocr_wh, &mut self.ocr_buf);
             let inp = TensorRef::from_array_view(self.ocr_buf.view())
@@ -411,7 +438,15 @@ impl AlprWorker {
                 .try_extract_tensor::<f32>()
                 .map_err(|e| AlprError::Inference(e.to_string()))?;
             if let Some(Some(tp)) = registry.with_camera(camera_id, |tr| {
-                tr.update_track_ocr(tid, probs, det.conf, det.bbox_xyxy, ordered, ratio, shape)
+                tr.update_track_ocr(
+                    m.track_id,
+                    probs,
+                    det.conf,
+                    det.bbox_xyxy,
+                    ordered,
+                    ratio,
+                    shape,
+                )
             }) {
                 tracks.push(tp);
             } else {
@@ -431,6 +466,8 @@ impl AlprWorker {
         );
         Ok(StreamFrameResponse {
             camera_id: camera_id.to_string(),
+            frame_id,
+            out_of_order_dropped: false,
             tracks,
             ocr_skipped_count,
             timings_ms: TimingsMs {

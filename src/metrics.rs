@@ -3,6 +3,56 @@ use std::sync::{
     atomic::{AtomicU64, AtomicUsize, Ordering},
 };
 
+const BUCKETS_MS: [f64; 13] = [
+    1.0, 2.0, 5.0, 10.0, 15.0, 20.0, 30.0, 50.0, 75.0, 100.0, 150.0, 250.0, 500.0,
+];
+
+pub struct AtomicHistogram {
+    buckets: [AtomicU64; 14], // 13 finite bounds + +Inf
+    sum_us: AtomicU64,
+    count: AtomicU64,
+}
+
+impl Default for AtomicHistogram {
+    fn default() -> Self {
+        Self {
+            buckets: std::array::from_fn(|_| AtomicU64::new(0)),
+            sum_us: AtomicU64::new(0),
+            count: AtomicU64::new(0),
+        }
+    }
+}
+
+impl AtomicHistogram {
+    pub fn observe_ms(&self, ms: f64) {
+        let v = ms.max(0.0);
+        for (i, &bound) in BUCKETS_MS.iter().enumerate() {
+            if v <= bound {
+                self.buckets[i].fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        self.buckets[BUCKETS_MS.len()].fetch_add(1, Ordering::Relaxed);
+        self.sum_us
+            .fetch_add((v * 1000.0) as u64, Ordering::Relaxed);
+        self.count.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn render(&self, name: &str, help: &str) -> String {
+        let mut out = format!("# HELP {name} {help}\n# TYPE {name} histogram\n");
+        for (i, &bound) in BUCKETS_MS.iter().enumerate() {
+            let c = self.buckets[i].load(Ordering::Relaxed);
+            out.push_str(&format!("{name}_bucket{{le=\"{bound:.0}\"}} {c}\n"));
+        }
+        let inf = self.buckets[BUCKETS_MS.len()].load(Ordering::Relaxed);
+        let sum_ms = self.sum_us.load(Ordering::Relaxed) as f64 / 1000.0;
+        let cnt = self.count.load(Ordering::Relaxed);
+        out.push_str(&format!("{name}_bucket{{le=\"+Inf\"}} {inf}\n"));
+        out.push_str(&format!("{name}_sum {sum_ms:.3}\n"));
+        out.push_str(&format!("{name}_count {cnt}\n"));
+        out
+    }
+}
+
 #[derive(Default)]
 pub struct ServerMetrics {
     pub requests_total: AtomicU64,
@@ -14,10 +64,12 @@ pub struct ServerMetrics {
     pub rejected_geometry: AtomicU64,
     pub rejected_anti_fp: AtomicU64,
     pub ocr_skipped: AtomicU64,
-    det_us_sum: AtomicU64,
-    ocr_us_sum: AtomicU64,
-    total_us_sum: AtomicU64,
-    timing_samples: AtomicU64,
+    pub out_of_order_dropped: AtomicU64,
+    pub locked_revalidations: AtomicU64,
+    pub hist_request_ms: AtomicHistogram,
+    pub hist_pool_wait_ms: AtomicHistogram,
+    pub hist_detect_ms: AtomicHistogram,
+    pub hist_ocr_ms: AtomicHistogram,
 }
 
 impl ServerMetrics {
@@ -44,13 +96,9 @@ impl ServerMetrics {
             .fetch_add(rej_fp as u64, Ordering::Relaxed);
         self.ocr_skipped
             .fetch_add(ocr_skipped as u64, Ordering::Relaxed);
-        self.det_us_sum
-            .fetch_add((det_ms.max(0.0) * 1000.0) as u64, Ordering::Relaxed);
-        self.ocr_us_sum
-            .fetch_add((ocr_ms.max(0.0) * 1000.0) as u64, Ordering::Relaxed);
-        self.total_us_sum
-            .fetch_add((total_ms.max(0.0) * 1000.0) as u64, Ordering::Relaxed);
-        self.timing_samples.fetch_add(1, Ordering::Relaxed);
+        self.hist_detect_ms.observe_ms(f64::from(det_ms));
+        self.hist_ocr_ms.observe_ms(f64::from(ocr_ms));
+        self.hist_request_ms.observe_ms(f64::from(total_ms));
     }
 
     pub fn render_prometheus(
@@ -59,11 +107,7 @@ impl ServerMetrics {
         active_tracks: usize,
         pool_size: usize,
     ) -> String {
-        let n = self.timing_samples.load(Ordering::Relaxed).max(1) as f64;
-        let det_avg = self.det_us_sum.load(Ordering::Relaxed) as f64 / (n * 1000.0);
-        let ocr_avg = self.ocr_us_sum.load(Ordering::Relaxed) as f64 / (n * 1000.0);
-        let tot_avg = self.total_us_sum.load(Ordering::Relaxed) as f64 / (n * 1000.0);
-        format!(
+        let mut s = format!(
             concat!(
                 "# TYPE alpr_requests_total counter\n",
                 "alpr_requests_total {}\n",
@@ -77,16 +121,14 @@ impl ServerMetrics {
                 "alpr_rejected_geometry_total {}\n",
                 "alpr_rejected_anti_fp_total {}\n",
                 "alpr_ocr_skipped_total {}\n",
+                "alpr_out_of_order_frames_dropped_total {}\n",
+                "alpr_locked_revalidations_total {}\n",
                 "# TYPE alpr_tracker_active_cameras gauge\n",
                 "alpr_tracker_active_cameras {}\n",
                 "# TYPE alpr_tracker_active_tracks gauge\n",
                 "alpr_tracker_active_tracks {}\n",
                 "# TYPE alpr_worker_pool_size gauge\n",
                 "alpr_worker_pool_size {}\n",
-                "# TYPE alpr_stage_latency_ms_avg gauge\n",
-                "alpr_stage_latency_ms_avg{{stage=\"detect\"}} {:.3}\n",
-                "alpr_stage_latency_ms_avg{{stage=\"ocr\"}} {:.3}\n",
-                "alpr_stage_latency_ms_avg{{stage=\"total\"}} {:.3}\n",
             ),
             self.requests_total.load(Ordering::Relaxed),
             self.requests_ok.load(Ordering::Relaxed),
@@ -97,13 +139,31 @@ impl ServerMetrics {
             self.rejected_geometry.load(Ordering::Relaxed),
             self.rejected_anti_fp.load(Ordering::Relaxed),
             self.ocr_skipped.load(Ordering::Relaxed),
+            self.out_of_order_dropped.load(Ordering::Relaxed),
+            self.locked_revalidations.load(Ordering::Relaxed),
             active_cameras,
             active_tracks,
             pool_size,
-            det_avg,
-            ocr_avg,
-            tot_avg,
-        )
+        );
+        s.push_str(&self.hist_request_ms.render(
+            "alpr_request_duration_ms",
+            "Total server inference latency in ms",
+        ));
+        s.push_str(&self.hist_pool_wait_ms.render(
+            "alpr_pool_wait_ms",
+            "Worker pool semaphore queue wait in ms",
+        ));
+        s.push_str(
+            &self
+                .hist_detect_ms
+                .render("alpr_stage_detect_ms", "YOLO detector stage latency in ms"),
+        );
+        s.push_str(
+            &self
+                .hist_ocr_ms
+                .render("alpr_stage_ocr_ms", "OCR + warp stage latency in ms"),
+        );
+        s
     }
 }
 

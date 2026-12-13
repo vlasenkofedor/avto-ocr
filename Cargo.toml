@@ -3,7 +3,7 @@ name = "rust_tokio_alpr_server"
 version = "0.2.1"
 edition = "2024"
 license = "MIT"
-description = "Multi-threaded Tokio + ONNX Runtime UA/EU ALPR server tuned for Intel N100/N150"
+description = "CPU-optimized, production-oriented Rust ALPR engine for Ukrainian license plates"
 
 [features]
 default = []

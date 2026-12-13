@@ -64,16 +64,29 @@ def main() -> None:
         assert req("/stream/frame?camera_id=", sample)[0] == 400
         assert req("/stream/frame?camera_id=" + "x" * 200, sample)[0] == 400
 
-        # Stream tracking assertion
-        for expected_hits in (1, 2):
-            st, body = req("/stream/frame?camera_id=ci_cam", sample)
+        # Stream tracking + monotonic frame_id ordering assertion
+        for fid, expected_hits in ((10, 1), (11, 2)):
+            st, body = req(f"/stream/frame?camera_id=ci_cam&frame_id={fid}", sample)
             assert st == 200
-            assert json.loads(body)["tracks"][0]["hits"] == expected_hits
+            parsed = json.loads(body)
+            assert not parsed["out_of_order_dropped"]
+            assert parsed["tracks"][0]["hits"] == expected_hits
+        st, body = req("/stream/frame?camera_id=ci_cam&frame_id=9", sample)
+        assert st == 200 and json.loads(body)["out_of_order_dropped"] is True
 
-        # Observability metrics assertion
+        # Observability Prometheus histogram & counter assertions
         st, prom = req("/metrics")
         assert st == 200
-        assert "alpr_requests_total" in prom and "alpr_requests_4xx_total" in prom and "alpr_tracker_active_cameras 1" in prom
+        for metric in (
+            "alpr_requests_total",
+            "alpr_requests_4xx_total",
+            "alpr_out_of_order_frames_dropped_total 1",
+            "alpr_request_duration_ms_bucket",
+            "alpr_pool_wait_ms_bucket",
+            "alpr_stage_detect_ms_bucket",
+            "alpr_stage_ocr_ms_bucket",
+        ):
+            assert metric in prom, f"Missing {metric} in /metrics"
 
         print("CI HTTP INTEGRATION & FAULT-INJECTION SMOKE TESTS: ALL PASSED")
     finally:

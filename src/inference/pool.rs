@@ -1,10 +1,14 @@
 use std::{
+    collections::HashMap,
     path::Path,
     sync::{Arc, Mutex},
+    time::Instant,
 };
 
 use image::RgbImage;
-use tokio::sync::Semaphore;
+use tokio::sync::{Mutex as AsyncMutex, Semaphore};
+
+const MAX_CAMERA_LOCKS: usize = 256;
 
 use crate::{
     domain::{
@@ -22,6 +26,7 @@ pub struct AlprPool {
     workers: Arc<Mutex<Vec<(usize, AlprWorker)>>>,
     pin_cores: Arc<Vec<core_affinity::CoreId>>,
     streams: StreamRegistry,
+    camera_locks: Arc<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>>,
     pub metrics: Arc<ServerMetrics>,
     pub pool_size: usize,
     pub intra_threads: usize,
@@ -66,6 +71,7 @@ impl AlprPool {
             workers: Arc::new(Mutex::new(workers)),
             pin_cores: Arc::new(pin_cores),
             streams: StreamRegistry::default(),
+            camera_locks: Arc::new(Mutex::new(HashMap::new())),
             metrics: ServerMetrics::new(),
             pool_size: n,
             intra_threads: intra_threads.max(1),
@@ -112,16 +118,41 @@ impl Drop for WorkerLease {
 }
 
 impl AlprPool {
+    fn camera_lock(&self, camera_id: &str) -> Arc<AsyncMutex<()>> {
+        let mut guard = self
+            .camera_locks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(lock) = guard.get(camera_id) {
+            return Arc::clone(lock);
+        }
+        if guard.len() >= MAX_CAMERA_LOCKS {
+            guard.retain(|_, v| Arc::strong_count(v) > 1);
+            if guard.len() >= MAX_CAMERA_LOCKS
+                && let Some(key) = guard.keys().next().cloned()
+            {
+                guard.remove(&key);
+            }
+        }
+        let lock = Arc::new(AsyncMutex::new(()));
+        guard.insert(camera_id.to_string(), Arc::clone(&lock));
+        lock
+    }
+
     async fn with_worker<R, F>(&self, f: F) -> Result<R, AlprError>
     where
         R: Send + 'static,
         F: FnOnce(&mut AlprWorker) -> Result<R, AlprError> + Send + 'static,
     {
+        let tw = Instant::now();
         let _permit = self
             .sem
             .acquire()
             .await
             .map_err(|_| AlprError::PoolClosed)?;
+        self.metrics
+            .hist_pool_wait_ms
+            .observe_ms(tw.elapsed().as_secs_f64() * 1000.0);
         let pool = Arc::clone(&self.workers);
         let pin_cores = Arc::clone(&self.pin_cores);
         tokio::task::spawn_blocking(move || {
@@ -144,11 +175,14 @@ impl AlprPool {
         &self,
         rgb: RgbImage,
         camera_id: String,
+        frame_id: Option<u64>,
     ) -> Result<StreamFrameResponse, AlprError> {
+        let cam_lock = self.camera_lock(&camera_id);
+        let _cam_guard = cam_lock.lock().await;
         let streams = self.streams.clone();
         let metrics = Arc::clone(&self.metrics);
         self.with_worker(move |worker| {
-            worker.recognize_stream_frame(&rgb, &camera_id, &streams, &metrics)
+            worker.recognize_stream_frame(&rgb, &camera_id, frame_id, &streams, &metrics)
         })
         .await
     }

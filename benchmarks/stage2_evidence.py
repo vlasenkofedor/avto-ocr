@@ -43,7 +43,7 @@ def post_raw(url: str, data: bytes, ct: str = "image/jpeg") -> tuple[int, float,
 
 
 def measure_e2e_failure_decomposition(pose_sess: ort.InferenceSession) -> dict:
-    """2.1 Decompose all 31 non-exact cases out of 1,322 labeled false_negatives."""
+    """2.1 Decompose all non-exact cases out of 1,322 labeled false_negatives."""
     in_name = pose_sess.get_inputs()[0].name
     with open(DS_ROOT / "datasets/false_negatives/manifest.csv", encoding="utf-8") as f:
         rows = [r for r in csv.DictReader(f) if r["category"] != "06_hard_conditions"]
