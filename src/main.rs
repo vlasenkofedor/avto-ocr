@@ -20,7 +20,7 @@ struct Args {
     bind: SocketAddr,
     #[arg(long, env = "ALPR_POSE_MODEL", default_value = "models/yolo26n_pose_v2_448_a16w8.onnx")]
     pose_model: PathBuf,
-    #[arg(long, env = "ALPR_OCR_MODEL", default_value = "models/cct_xs_v21_144x72_a16w8.onnx")]
+    #[arg(long, env = "ALPR_OCR_MODEL", default_value = "models/cct_xs_v22_gab_144x72_a16w8.onnx")]
     ocr_model: PathBuf,
     /// Number of concurrent ONNX worker sessions (N100/N150: 2 workers x 2 intra_threads = 4 cores).
     #[arg(long, env = "ALPR_WORKERS", default_value_t = 2)]

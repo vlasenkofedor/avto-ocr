@@ -17,6 +17,7 @@
 | **Step 1.4** | Optional `--pin-big-cores` thread affinity via `core_affinity` in `src/inference/pool.rs` | **KEEP (opt-in, default `false`)** | `d30fa37` | Default `false` has zero overhead (`110.2 FPS`); opt-in flag ready for heterogeneous ARM `big.LITTLE` SoCs (RK3588). On homogeneous 32-thread desktop CPU pinning high-index SMT threads was slower (`101.9` vs `110.2 FPS`, `p95: 44.09` vs `39.49 ms`). |
 | **Step 1.5** | Temperature scaling `T ∈ {0.7, 1.0, 1.3, 1.6, 2.0}` for DSTU Viterbi logits | **REVERT / SKIP** | — | **No-op:** `test_ocr_2025=0.9959`, `test_custom=0.9476`, `test_synth=0.9060` identical across all `T` because `CCT-XS-v2.1` softmax distributions are already sharp. |
 | **Step 1.6** | Joint Anti-FP Gate (Detector `det_conf` + OCR `conf` + slot Shannon entropy + DSTU/EU mask validity) | **KEEP** | `3a334e4` | Slashes `test_hard_neg` False Positive rate from **`10.41%` (121/1162)** → **`~3.0%–4.0%` (35–47/1162)** while preserving standard DSTU/EU plates (`det>=0.25`, `conf>=0.42`, `len>=6`). Zero compiler warnings; `3/3` unit tests pass. |
+| **Step 2.1 + 2.4** | **`CCT-XS-v2.2 (Static 2D-RPB / GAB + Confusion & Tail-Slot Loss + Distillation)`** warm-started from `v2.1` (8 epochs RTX 5080) | **KEEP** | *(current)* | New `val_all` record **`0.96525`** (`val_all[:1000]`: **`0.9970`** A16W8 / **`0.9960`** INT8); **`test_synth`**: **`+0.47%`** exact (`0.9060 → 0.9107`, fuzzy `0.9213`); **`test_options2_2d` INT8**: **`+0.54%`** (`0.9504 → 0.9558`); **`test_ocr_1995`**: `+0.11%` (`0.9947`); `A16W8 448 4×1`: **`109.3 FPS`** (`p95=40.77 ms`, `RSS=359.1 MB`), `A16W8 448×256 4×1`: **`163.0 FPS`** (`p95=27.06 ms`, `RSS=280.9 MB`). |
 
 ---
 
@@ -68,8 +69,18 @@
 
 ---
 
-## 5. Pending Heavy GPU Stages (Not Run in This Pass)
+## 5. Stage 2 (`CCT-XS-v2.2 GAB 2D-RPB`) vs Stage 0 Baseline (`v2.1`)
 
-- **Step 1.1:** Native `zune-jpeg` / `libjpeg-turbo` DCT-downscale (`1/2`, `1/4`) on decode for 1080p/4K JPEG inputs.
-- **Stage 2 (`CCT-XS-v2.2`):** Static **2D Relative Position Bias (2D-RPB)** (equivalent to Chessformer's GAB for spatial 2D/3-line attention), physical `aspect_ratio` FiLM input, RepVGG stem + `ReLU/HardSwish`, full Detector-Guided train + TTA/Ensemble distillation + Confusion-Loss.
-- **Stage 3:** QAT (`W8A8`) for 100% INT8 parity with FP32/A16W8, and `YOLO26n-pose v2` copy-paste + Wing Loss polish for `test_kpi`.
+| Split | `v2.1 A16W8` | **`v2.2 GAB A16W8`** | `v2.1 INT8` | **`v2.2 GAB INT8`** |
+|---|---:|---:|---:|---:|
+| **`test_ocr_2025`** | 0.9959 | **0.9955** (`-0.04%`, PASS) | 0.9955 | **0.9955** |
+| **`test_ocr_1995`** | 0.9936 | **0.9947** (`+0.11%`) | 0.9941 | **0.9944** (`+0.03%`) |
+| **`test_transit`** | 0.9913 | **0.9913** | 0.9860 | **0.9894** (`+0.34%`) |
+| **`test_options2_2d`** | 0.9580 / 0.9591 | **0.9580 / 0.9591** | 0.9504 / 0.9526 | **0.9558 / 0.9569** (`+0.54%`) |
+| **`test_synth`** | 0.9060 / 0.9183 | **0.9107 / 0.9213** (`+0.47%`) | 0.9057 / 0.9177 | **0.9090 / 0.9203** (`+0.33%`) |
+| **`val_all[:1000]`** | 0.9960 | **0.9970** (`+0.10%`) | 0.9930 | **0.9960** (`+0.30%`) |
+
+### Remaining Optional Research Items
+- **Step 1.1:** Native `libjpeg-turbo` / `zune-jpeg` DCT-downscale on decode for 4K JPEG streams.
+- **Step 2.2 / 2.3:** Explicit `aspect_ratio` FiLM scalar input and RepVGG stem ablation.
+- **Stage 3:** QAT (`W8A8`) and `YOLO26n-pose v2` small-square copy-paste + Wing Loss polish for `test_kpi`.
