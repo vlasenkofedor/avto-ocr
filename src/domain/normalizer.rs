@@ -76,8 +76,11 @@ fn is_ev_suf(c: char) -> bool {
 }
 
 pub fn is_standard_ua_plate(s: &str) -> bool {
+    if !s.is_ascii() {
+        return false;
+    }
     let b: Vec<char> = s.chars().collect();
-    if b.len() == 8 && UA_PREFIXES.contains(&s[..2].as_ref()) && b[2..6].iter().all(|c| c.is_ascii_digit()) && is_ev_suf(b[6]) && is_ev_suf(b[7]) {
+    if b.len() == 8 && UA_PREFIXES.contains(&&s[..2]) && b[2..6].iter().all(|c| c.is_ascii_digit()) && is_ev_suf(b[6]) && is_ev_suf(b[7]) {
         return true;
     }
     if b.len() == 7 && b[..5].iter().all(|c| c.is_ascii_digit()) && is_std_lat(b[5]) && is_std_lat(b[6]) {
@@ -232,5 +235,8 @@ mod tests {
         assert!(passes_joint_anti_fp_gate(0.30, 0.45, 0.9, 8, true));
         assert!(!passes_joint_anti_fp_gate(0.30, 0.45, 1.5, 4, false));
         assert!(passes_joint_anti_fp_gate(0.60, 0.80, 0.5, 4, false));
+        // UTF-8 safety regression: 8-char mixed ASCII + Cyrillic must never panic
+        assert!(!is_standard_ua_plate("AБ123456"));
+        let _ = disambiguate_plate("AБ123456");
     }
 }
