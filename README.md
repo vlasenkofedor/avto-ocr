@@ -37,7 +37,9 @@ All v2 ONNX models are included directly in `models/` (under GitHub's 100 MB fil
 
 | File | Size | Input | Use Case |
 |---|---:|---|---|
-| `yolo26n_pose_v2_448_a16w8.onnx` | 3.4 MB | `448×448` | **Default** 4-corner detector (**A16W8 Conv+MatMul**: INT16 activations + INT8 weights, zero accuracy drop vs FP32) |
+| `yolo26n_pose_v22_448_a16w8.onnx` | 3.4 MB | `448×448` | **Default** 4-corner detector (**v2.2 Polish + A16W8**: **97.22%** `UA val`, **92.38%** `test_kpi`, **100%** `test_wog` & `hard_conditions`) |
+| `yolo26n_pose_v22_448_fp32.onnx` | 9.6 MB | `448×448` | **v2.2 Polish FP32** detector (fastest on non-VNNI x86 CPUs) |
+| `yolo26n_pose_v2_448_a16w8.onnx` | 3.4 MB | `448×448` | Previous v2 detector (A16W8) |
 | `yolo26n_pose_v2_448x256_a16w8.onnx` | 3.4 MB | `448×256` | **Fast 16:9 camera** detector (**A16W8 Conv+MatMul**, up to **153.4 FPS**) |
 | `yolo26n_pose_v2_448_int8.onnx` | 3.5 MB | `448×448` | Pure INT8 detector (smallest RAM on 512 MB SBCs) |
 | `yolo26n_pose_v2_448x256_int8.onnx` | 3.5 MB | `448×256` | Pure INT8 16:9 camera detector |

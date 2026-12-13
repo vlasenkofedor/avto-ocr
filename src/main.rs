@@ -18,7 +18,7 @@ use crate::inference::pool::AlprPool;
 struct Args {
     #[arg(long, env = "ALPR_BIND", default_value = "0.0.0.0:8080")]
     bind: SocketAddr,
-    #[arg(long, env = "ALPR_POSE_MODEL", default_value = "models/yolo26n_pose_v2_448_a16w8.onnx")]
+    #[arg(long, env = "ALPR_POSE_MODEL", default_value = "models/yolo26n_pose_v22_448_a16w8.onnx")]
     pose_model: PathBuf,
     #[arg(long, env = "ALPR_OCR_MODEL", default_value = "models/cct_xs_v22_gab_144x72_a16w8.onnx")]
     ocr_model: PathBuf,
