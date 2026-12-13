@@ -4,7 +4,10 @@ use image::RgbImage;
 use tokio::sync::Semaphore;
 
 use crate::{
-    domain::types::RecognizeResponse,
+    domain::{
+        tracker::{StreamFrameResponse, StreamRegistry},
+        types::RecognizeResponse,
+    },
     error::AlprError,
     inference::engine::AlprWorker,
 };
@@ -14,6 +17,7 @@ pub struct AlprPool {
     sem: Arc<Semaphore>,
     workers: Arc<Mutex<Vec<(usize, AlprWorker)>>>,
     pin_cores: Arc<Vec<core_affinity::CoreId>>,
+    streams: StreamRegistry,
     pub pool_size: usize,
     pub intra_threads: usize,
     pub pose_hw: (usize, usize),
@@ -53,11 +57,36 @@ impl AlprPool {
             sem: Arc::new(Semaphore::new(n)),
             workers: Arc::new(Mutex::new(workers)),
             pin_cores: Arc::new(pin_cores),
+            streams: StreamRegistry::default(),
             pool_size: n,
             intra_threads: intra_threads.max(1),
             pose_hw,
             ocr_wh,
         })
+    }
+
+    pub async fn recognize_stream(&self, rgb: RgbImage, camera_id: String) -> Result<StreamFrameResponse, AlprError> {
+        let _permit = self.sem.acquire().await.map_err(|_| AlprError::PoolClosed)?;
+        let pool = Arc::clone(&self.workers);
+        let pin_cores = Arc::clone(&self.pin_cores);
+        let streams = self.streams.clone();
+        tokio::task::spawn_blocking(move || {
+            let (idx, mut worker) = pool
+                .lock()
+                .map_err(|_| AlprError::PoolClosed)?
+                .pop()
+                .ok_or(AlprError::PoolClosed)?;
+            if !pin_cores.is_empty() {
+                core_affinity::set_for_current(pin_cores[idx % pin_cores.len()]);
+            }
+            let res = worker.recognize_stream_frame(&rgb, &camera_id, &streams);
+            if let Ok(mut guard) = pool.lock() {
+                guard.push((idx, worker));
+            }
+            res
+        })
+        .await
+        .map_err(|e| AlprError::Inference(e.to_string()))?
     }
 
     pub async fn recognize(&self, rgb: RgbImage, force_crop: bool) -> Result<RecognizeResponse, AlprError> {

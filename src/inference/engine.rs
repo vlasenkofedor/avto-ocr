@@ -12,6 +12,7 @@ use crate::{
     domain::{
         geometry::{compute_aspect_and_shape, decode_yolo_pose, is_valid_plate_geometry, order_corners_clockwise},
         normalizer::{active_slot_entropy, disambiguate_plate, is_standard_eu_plate, is_standard_ua_plate, passes_joint_anti_fp_gate, viterbi_decode_dstu},
+        tracker::{StreamFrameResponse, StreamRegistry, TrackedPlate},
         types::{DetectionMode, PlateResult, PlateShape, Point2D, RecognizeResponse, TimingsMs},
     },
     error::AlprError,
@@ -228,5 +229,74 @@ impl AlprWorker {
 
         let total_ms = t0.elapsed().as_secs_f32() * 1000.0;
         Ok(RecognizeResponse { plates: results, timings_ms: TimingsMs { det_ms, warp_ms, ocr_ms, total_ms } })
+    }
+
+    pub fn recognize_stream_frame(
+        &mut self,
+        rgb: &RgbImage,
+        camera_id: &str,
+        registry: &StreamRegistry,
+    ) -> Result<StreamFrameResponse, AlprError> {
+        let t0 = Instant::now();
+        let td0 = Instant::now();
+        let dets = {
+            let (scale, pad_xy) = letterbox_pose_into(rgb, self.pose_hw, &mut self.pose_buf);
+            let inp = TensorRef::from_array_view(self.pose_buf.view()).map_err(|e| AlprError::Inference(e.to_string()))?;
+            let outs = self.pose_sess.run(ort::inputs![inp]).map_err(|e| AlprError::Inference(e.to_string()))?;
+            let (shape, raw) = outs[0].try_extract_tensor::<f32>().map_err(|e| AlprError::Inference(e.to_string()))?;
+            let anchors = *shape.get(2).unwrap_or(&0) as usize;
+            decode_yolo_pose(raw, anchors, scale, pad_xy, self.det_conf, 0.45)
+        };
+        let det_ms = td0.elapsed().as_secs_f32() * 1000.0;
+
+        let tw0 = Instant::now();
+        let mut valid = Vec::with_capacity(dets.len());
+        let mut bboxes = Vec::with_capacity(dets.len());
+        for det in dets {
+            let ordered = order_corners_clockwise(det.corners);
+            let (ratio, shape) = compute_aspect_and_shape(&ordered);
+            if is_valid_plate_geometry(det.bbox_xyxy, ratio) {
+                bboxes.push(det.bbox_xyxy);
+                valid.push((det, ordered, ratio, shape));
+            }
+        }
+        let warp_ms = tw0.elapsed().as_secs_f32() * 1000.0;
+
+        let matches = registry
+            .with_camera(camera_id, |tr| tr.match_detections(&bboxes))
+            .ok_or(AlprError::PoolClosed)?;
+
+        let to0 = Instant::now();
+        let mut tracks = Vec::with_capacity(valid.len());
+        let mut ocr_skipped_count = 0usize;
+        for ((det, ordered, ratio, shape), (tid, is_locked, cached)) in valid.into_iter().zip(matches) {
+            if is_locked {
+                if let Some(mut plate) = cached {
+                    plate.bbox_xyxy = det.bbox_xyxy;
+                    plate.corners_tl_tr_br_bl = ordered;
+                    plate.det_confidence = det.conf;
+                    ocr_skipped_count += 1;
+                    tracks.push(TrackedPlate { track_id: tid, hits: 3, locked: true, ocr_skipped: true, plate });
+                    continue;
+                }
+            }
+            warp_plate_to_ocr_into(rgb, &ordered, 0.0, 0.0, self.ocr_wh, &mut self.ocr_buf);
+            let inp = TensorRef::from_array_view(self.ocr_buf.view()).map_err(|e| AlprError::Inference(e.to_string()))?;
+            let outputs = self.ocr_sess.run(ort::inputs![inp]).map_err(|e| AlprError::Inference(e.to_string()))?;
+            let (_, probs) = outputs[0].try_extract_tensor::<f32>().map_err(|e| AlprError::Inference(e.to_string()))?;
+            if let Some(Some(tp)) = registry.with_camera(camera_id, |tr| {
+                tr.update_track_ocr(tid, probs, det.conf, det.bbox_xyxy, ordered, ratio, shape)
+            }) {
+                tracks.push(tp);
+            }
+        }
+        let ocr_ms = to0.elapsed().as_secs_f32() * 1000.0;
+        let total_ms = t0.elapsed().as_secs_f32() * 1000.0;
+        Ok(StreamFrameResponse {
+            camera_id: camera_id.to_string(),
+            tracks,
+            ocr_skipped_count,
+            timings_ms: TimingsMs { det_ms, warp_ms, ocr_ms, total_ms },
+        })
     }
 }

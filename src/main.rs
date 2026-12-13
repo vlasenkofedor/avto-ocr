@@ -73,6 +73,7 @@ async fn main() -> anyhow::Result<()> {
     let app = Router::new()
         .route("/health", get(api::routes::health))
         .route("/recognize", post(api::routes::recognize))
+        .route("/stream/frame", post(api::routes::stream_frame))
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
         .with_state(pool);
 

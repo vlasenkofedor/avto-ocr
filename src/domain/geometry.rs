@@ -56,7 +56,7 @@ pub struct PoseDetection {
     pub corners: [Point2D; 4],
 }
 
-fn bbox_iou(a: &[f32; 4], b: &[f32; 4]) -> f32 {
+pub fn bbox_iou(a: &[f32; 4], b: &[f32; 4]) -> f32 {
     let ix1 = a[0].max(b[0]);
     let iy1 = a[1].max(b[1]);
     let ix2 = a[2].min(b[2]);

@@ -7,7 +7,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    domain::types::RecognizeResponse,
+    domain::{tracker::StreamFrameResponse, types::RecognizeResponse},
     error::AlprError,
     inference::pool::AlprPool,
     thermal::{read_thermal_status, ThermalStatus},
@@ -17,6 +17,16 @@ use crate::{
 pub struct RecognizeQuery {
     #[serde(default)]
     pub crop: bool,
+}
+
+#[derive(Deserialize)]
+pub struct StreamQuery {
+    #[serde(default = "default_cam")]
+    pub camera_id: String,
+}
+
+fn default_cam() -> String {
+    "default".to_string()
 }
 
 #[derive(Serialize)]
@@ -91,5 +101,53 @@ pub async fn recognize(
     .map_err(|e| AlprError::InvalidImage(e.to_string()))??;
 
     let res = pool.recognize(rgb, query.crop).await?;
+    Ok(Json(res))
+}
+
+pub async fn stream_frame(
+    State(pool): State<AlprPool>,
+    Query(query): Query<StreamQuery>,
+    headers: HeaderMap,
+    request: axum::extract::Request,
+) -> Result<Json<StreamFrameResponse>, AlprError> {
+    let ct = headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let raw_bytes: Vec<u8> = if ct.starts_with("multipart/form-data") {
+        use axum::extract::FromRequest;
+        let mut mp = Multipart::from_request(request, &pool)
+            .await
+            .map_err(|e| AlprError::InvalidImage(e.to_string()))?;
+        let mut found = None;
+        while let Some(field) = mp.next_field().await.map_err(|e| AlprError::InvalidImage(e.to_string()))? {
+            if matches!(field.name(), Some("image" | "file")) || found.is_none() {
+                let data = field.bytes().await.map_err(|e| AlprError::InvalidImage(e.to_string()))?;
+                if !data.is_empty() {
+                    found = Some(data.to_vec());
+                    break;
+                }
+            }
+        }
+        found.ok_or(AlprError::MissingImage)?
+    } else {
+        use axum::extract::FromRequest;
+        let bytes = Bytes::from_request(request, &pool)
+            .await
+            .map_err(|e| AlprError::InvalidImage(e.to_string()))?;
+        if bytes.is_empty() {
+            return Err(AlprError::MissingImage);
+        }
+        bytes.to_vec()
+    };
+    let rgb = tokio::task::spawn_blocking(move || {
+        image::load_from_memory(&raw_bytes)
+            .map(|img| img.to_rgb8())
+            .map_err(|e| AlprError::InvalidImage(e.to_string()))
+    })
+    .await
+    .map_err(|e| AlprError::InvalidImage(e.to_string()))??;
+    let res = pool.recognize_stream(rgb, query.camera_id).await?;
     Ok(Json(res))
 }
