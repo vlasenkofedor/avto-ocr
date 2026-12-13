@@ -28,14 +28,31 @@ fn sample_bilinear_clamped(raw: &[u8], w: usize, h: usize, x: f32, y: f32) -> [f
     let i01 = (y1 * w + x0) * 3;
     let i11 = (y1 * w + x1) * 3;
     [
-        f32::from(raw[i00]) * w00 + f32::from(raw[i10]) * w10 + f32::from(raw[i01]) * w01 + f32::from(raw[i11]) * w11,
-        f32::from(raw[i00 + 1]) * w00 + f32::from(raw[i10 + 1]) * w10 + f32::from(raw[i01 + 1]) * w01 + f32::from(raw[i11 + 1]) * w11,
-        f32::from(raw[i00 + 2]) * w00 + f32::from(raw[i10 + 2]) * w10 + f32::from(raw[i01 + 2]) * w01 + f32::from(raw[i11 + 2]) * w11,
+        f32::from(raw[i00]) * w00
+            + f32::from(raw[i10]) * w10
+            + f32::from(raw[i01]) * w01
+            + f32::from(raw[i11]) * w11,
+        f32::from(raw[i00 + 1]) * w00
+            + f32::from(raw[i10 + 1]) * w10
+            + f32::from(raw[i01 + 1]) * w01
+            + f32::from(raw[i11 + 1]) * w11,
+        f32::from(raw[i00 + 2]) * w00
+            + f32::from(raw[i10 + 2]) * w10
+            + f32::from(raw[i01 + 2]) * w01
+            + f32::from(raw[i11 + 2]) * w11,
     ]
 }
 
 #[inline(always)]
-fn sample_bilinear_row(raw: &[u8], w: usize, max_x: usize, row0_off: usize, row1_off: usize, dy: f32, x: f32) -> [f32; 3] {
+fn sample_bilinear_row(
+    raw: &[u8],
+    w: usize,
+    max_x: usize,
+    row0_off: usize,
+    row1_off: usize,
+    dy: f32,
+    x: f32,
+) -> [f32; 3] {
     let x = x.clamp(0.0, max_x as f32);
     let x0 = x.floor() as usize;
     let x1 = (x0 + 1).min(max_x);
@@ -52,9 +69,18 @@ fn sample_bilinear_row(raw: &[u8], w: usize, max_x: usize, row0_off: usize, row1
     let i11 = (row1_off + x1) * 3;
     let _ = w;
     [
-        f32::from(raw[i00]) * w00 + f32::from(raw[i10]) * w10 + f32::from(raw[i01]) * w01 + f32::from(raw[i11]) * w11,
-        f32::from(raw[i00 + 1]) * w00 + f32::from(raw[i10 + 1]) * w10 + f32::from(raw[i01 + 1]) * w01 + f32::from(raw[i11 + 1]) * w11,
-        f32::from(raw[i00 + 2]) * w00 + f32::from(raw[i10 + 2]) * w10 + f32::from(raw[i01 + 2]) * w01 + f32::from(raw[i11 + 2]) * w11,
+        f32::from(raw[i00]) * w00
+            + f32::from(raw[i10]) * w10
+            + f32::from(raw[i01]) * w01
+            + f32::from(raw[i11]) * w11,
+        f32::from(raw[i00 + 1]) * w00
+            + f32::from(raw[i10 + 1]) * w10
+            + f32::from(raw[i01 + 1]) * w01
+            + f32::from(raw[i11 + 1]) * w11,
+        f32::from(raw[i00 + 2]) * w00
+            + f32::from(raw[i10 + 2]) * w10
+            + f32::from(raw[i01 + 2]) * w01
+            + f32::from(raw[i11 + 2]) * w11,
     ]
 }
 
@@ -74,7 +100,11 @@ fn solve_homography(dst: [Point2D; 4], src: [Point2D; 4]) -> [f32; 9] {
             }
         }
         m.swap(col, piv);
-        let div = if m[col][col].abs() < 1e-12 { 1e-12 } else { m[col][col] };
+        let div = if m[col][col].abs() < 1e-12 {
+            1e-12
+        } else {
+            m[col][col]
+        };
         for v in m[col].iter_mut().skip(col) {
             *v /= div;
         }
@@ -88,14 +118,24 @@ fn solve_homography(dst: [Point2D; 4], src: [Point2D; 4]) -> [f32; 9] {
         }
     }
     [
-        m[0][8] as f32, m[1][8] as f32, m[2][8] as f32,
-        m[3][8] as f32, m[4][8] as f32, m[5][8] as f32,
-        m[6][8] as f32, m[7][8] as f32, 1.0,
+        m[0][8] as f32,
+        m[1][8] as f32,
+        m[2][8] as f32,
+        m[3][8] as f32,
+        m[4][8] as f32,
+        m[5][8] as f32,
+        m[6][8] as f32,
+        m[7][8] as f32,
+        1.0,
     ]
 }
 
 /// Fused single-pass bilinear resize + normalize [0..1] + HWC->NCHW into pre-allocated buffer (zero temp allocations).
-pub fn letterbox_pose_into(rgb: &RgbImage, target_hw: (usize, usize), out: &mut Array4<f32>) -> (f32, (f32, f32)) {
+pub fn letterbox_pose_into(
+    rgb: &RgbImage,
+    target_hw: (usize, usize),
+    out: &mut Array4<f32>,
+) -> (f32, (f32, f32)) {
     let (th, tw) = target_hw;
     let (sw, sh) = (rgb.width() as usize, rgb.height() as usize);
     out.fill(114.0 / 255.0);
@@ -154,7 +194,12 @@ pub fn warp_plate_to_ocr_into(
 ) {
     let (tw, th) = target_wh;
     let src = expand_quad_outward(*corners, pad_x, pad_y);
-    let dst = [(0.0, 0.0), ((tw - 1) as f32, 0.0), ((tw - 1) as f32, (th - 1) as f32), (0.0, (th - 1) as f32)];
+    let dst = [
+        (0.0, 0.0),
+        ((tw - 1) as f32, 0.0),
+        ((tw - 1) as f32, (th - 1) as f32),
+        (0.0, (th - 1) as f32),
+    ];
     let hmat = solve_homography(dst, src);
 
     let raw = rgb.as_raw();

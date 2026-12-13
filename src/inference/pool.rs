@@ -1,4 +1,7 @@
-use std::{path::Path, sync::{Arc, Mutex}};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 use image::RgbImage;
 use tokio::sync::Semaphore;
@@ -10,6 +13,7 @@ use crate::{
     },
     error::AlprError,
     inference::engine::AlprWorker,
+    metrics::ServerMetrics,
 };
 
 #[derive(Clone)]
@@ -18,6 +22,7 @@ pub struct AlprPool {
     workers: Arc<Mutex<Vec<(usize, AlprWorker)>>>,
     pin_cores: Arc<Vec<core_affinity::CoreId>>,
     streams: StreamRegistry,
+    pub metrics: Arc<ServerMetrics>,
     pub pool_size: usize,
     pub intra_threads: usize,
     pub pose_hw: (usize, usize),
@@ -40,7 +45,10 @@ impl AlprPool {
             .map_err(|e| AlprError::Inference(e.to_string()))?;
         let mut workers = Vec::with_capacity(n);
         for idx in 0..n {
-            workers.push((idx, AlprWorker::new(&env, pose_path, ocr_path, intra_threads.max(1), det_conf)?));
+            workers.push((
+                idx,
+                AlprWorker::new(&env, pose_path, ocr_path, intra_threads.max(1), det_conf)?,
+            ));
         }
         let pose_hw = workers[0].1.pose_hw;
         let ocr_wh = workers[0].1.ocr_wh;
@@ -58,6 +66,7 @@ impl AlprPool {
             workers: Arc::new(Mutex::new(workers)),
             pin_cores: Arc::new(pin_cores),
             streams: StreamRegistry::default(),
+            metrics: ServerMetrics::new(),
             pool_size: n,
             intra_threads: intra_threads.max(1),
             pose_hw,
@@ -73,8 +82,15 @@ struct WorkerLease {
 
 impl WorkerLease {
     fn acquire(pool: Arc<Mutex<Vec<(usize, AlprWorker)>>>) -> Result<Self, AlprError> {
-        let item = pool.lock().map_err(|_| AlprError::PoolClosed)?.pop().ok_or(AlprError::PoolClosed)?;
-        Ok(Self { pool, item: Some(item) })
+        let item = pool
+            .lock()
+            .map_err(|_| AlprError::PoolClosed)?
+            .pop()
+            .ok_or(AlprError::PoolClosed)?;
+        Ok(Self {
+            pool,
+            item: Some(item),
+        })
     }
 
     fn worker_mut(&mut self) -> Result<(usize, &mut AlprWorker), AlprError> {
@@ -86,7 +102,10 @@ impl WorkerLease {
 impl Drop for WorkerLease {
     fn drop(&mut self) {
         if let Some(item) = self.item.take() {
-            let mut guard = self.pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = self
+                .pool
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             guard.push(item);
         }
     }
@@ -98,7 +117,11 @@ impl AlprPool {
         R: Send + 'static,
         F: FnOnce(&mut AlprWorker) -> Result<R, AlprError> + Send + 'static,
     {
-        let _permit = self.sem.acquire().await.map_err(|_| AlprError::PoolClosed)?;
+        let _permit = self
+            .sem
+            .acquire()
+            .await
+            .map_err(|_| AlprError::PoolClosed)?;
         let pool = Arc::clone(&self.workers);
         let pin_cores = Arc::clone(&self.pin_cores);
         tokio::task::spawn_blocking(move || {
@@ -113,12 +136,30 @@ impl AlprPool {
         .map_err(|e| AlprError::Inference(e.to_string()))?
     }
 
-    pub async fn recognize_stream(&self, rgb: RgbImage, camera_id: String) -> Result<StreamFrameResponse, AlprError> {
-        let streams = self.streams.clone();
-        self.with_worker(move |worker| worker.recognize_stream_frame(&rgb, &camera_id, &streams)).await
+    pub fn tracker_stats(&self) -> (usize, usize) {
+        self.streams.stats()
     }
 
-    pub async fn recognize(&self, rgb: RgbImage, force_crop: bool) -> Result<RecognizeResponse, AlprError> {
-        self.with_worker(move |worker| worker.recognize_image(&rgb, force_crop)).await
+    pub async fn recognize_stream(
+        &self,
+        rgb: RgbImage,
+        camera_id: String,
+    ) -> Result<StreamFrameResponse, AlprError> {
+        let streams = self.streams.clone();
+        let metrics = Arc::clone(&self.metrics);
+        self.with_worker(move |worker| {
+            worker.recognize_stream_frame(&rgb, &camera_id, &streams, &metrics)
+        })
+        .await
+    }
+
+    pub async fn recognize(
+        &self,
+        rgb: RgbImage,
+        force_crop: bool,
+    ) -> Result<RecognizeResponse, AlprError> {
+        let metrics = Arc::clone(&self.metrics);
+        self.with_worker(move |worker| worker.recognize_image(&rgb, force_crop, &metrics))
+            .await
     }
 }

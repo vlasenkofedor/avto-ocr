@@ -7,8 +7,8 @@ use serde::Serialize;
 use crate::domain::{
     geometry::bbox_iou,
     normalizer::{
-        active_slot_entropy, disambiguate_plate, is_standard_eu_plate, is_standard_ua_plate,
-        passes_joint_anti_fp_gate, viterbi_decode_dstu, ALPHABET, MAX_PLATE_SLOTS,
+        ALPHABET, MAX_PLATE_SLOTS, active_slot_entropy, disambiguate_plate, is_standard_eu_plate,
+        is_standard_ua_plate, passes_joint_anti_fp_gate, viterbi_decode_dstu,
     },
     types::{DetectionMode, PlateResult, PlateShape, Point2D, TimingsMs},
 };
@@ -91,13 +91,20 @@ pub struct CameraTracker {
 
 impl Default for CameraTracker {
     fn default() -> Self {
-        Self { next_id: 1, tracks: Vec::new(), last_seen: Instant::now() }
+        Self {
+            next_id: 1,
+            tracks: Vec::new(),
+            last_seen: Instant::now(),
+        }
     }
 }
 
 impl CameraTracker {
     /// Matches detections to active tracks (IoU >= 0.30). Returns (track_id, hits, locked, cached_plate).
-    pub fn match_detections(&mut self, bboxes: &[[f32; 4]]) -> Vec<(u64, u32, bool, Option<PlateResult>)> {
+    pub fn match_detections(
+        &mut self,
+        bboxes: &[[f32; 4]],
+    ) -> Vec<(u64, u32, bool, Option<PlateResult>)> {
         self.last_seen = Instant::now();
         for t in &mut self.tracks {
             t.misses += 1;
@@ -161,22 +168,40 @@ impl CameraTracker {
         let (raw_ocr, ocr_conf) = viterbi_decode_dstu(&fused);
         let ent = active_slot_entropy(&fused, raw_ocr.chars().count());
         let (disp, dstu, canon, fuzzy, script) = disambiguate_plate(&raw_ocr);
-        let is_std = is_standard_ua_plate(&canon) || is_standard_eu_plate(&canon);
+        let is_std_ua = is_standard_ua_plate(&canon);
 
-        if !passes_joint_anti_fp_gate(det_conf, ocr_conf, ent, canon.chars().count(), is_std) {
+        if !passes_joint_anti_fp_gate(det_conf, ocr_conf, ent, canon.chars().count(), is_std_ua) {
             return None;
         }
-        if (track.hits >= 3 && ocr_conf >= 0.96) || (track.hits >= 5 && is_std && ocr_conf >= 0.88) {
+        let is_std_any = is_std_ua || is_standard_eu_plate(&canon);
+        if (track.hits >= 3 && ocr_conf >= 0.96)
+            || (track.hits >= 5 && is_std_any && ocr_conf >= 0.88)
+        {
             track.locked = true;
         }
         let plate = PlateResult {
-            raw_ocr, display_plate: disp, dstu_cyrillic: dstu, canonical_key: canon, fuzzy_key: fuzzy,
-            script, shape, aspect_ratio: (ratio * 1000.0).round() / 1000.0,
-            det_confidence: det_conf, ocr_confidence: ocr_conf,
-            bbox_xyxy, corners_tl_tr_br_bl: corners, detection_mode: DetectionMode::PoseDetector,
+            raw_ocr,
+            display_plate: disp,
+            dstu_cyrillic: dstu,
+            canonical_key: canon,
+            fuzzy_key: fuzzy,
+            script,
+            shape,
+            aspect_ratio: (ratio * 1000.0).round() / 1000.0,
+            det_confidence: det_conf,
+            ocr_confidence: ocr_conf,
+            bbox_xyxy,
+            corners_tl_tr_br_bl: corners,
+            detection_mode: DetectionMode::PoseDetector,
         };
         track.last_plate = Some(plate.clone());
-        Some(TrackedPlate { track_id, hits: track.hits, locked: track.locked, ocr_skipped: false, plate })
+        Some(TrackedPlate {
+            track_id,
+            hits: track.hits,
+            locked: track.locked,
+            ocr_skipped: false,
+            plate,
+        })
     }
 }
 
@@ -186,7 +211,11 @@ pub struct StreamRegistry {
 }
 
 impl StreamRegistry {
-    pub fn with_camera<R>(&self, camera_id: &str, f: impl FnOnce(&mut CameraTracker) -> R) -> Option<R> {
+    pub fn with_camera<R>(
+        &self,
+        camera_id: &str,
+        f: impl FnOnce(&mut CameraTracker) -> R,
+    ) -> Option<R> {
         let mut guard = self.cameras.lock().ok()?;
         let now = Instant::now();
         if !guard.contains_key(camera_id) && guard.len() >= MAX_CAMERAS {
@@ -205,9 +234,16 @@ impl StreamRegistry {
         Some(f(tracker))
     }
 
+    pub fn stats(&self) -> (usize, usize) {
+        self.cameras
+            .lock()
+            .map(|g| (g.len(), g.values().map(|tr| tr.tracks.len()).sum()))
+            .unwrap_or((0, 0))
+    }
+
     #[cfg(test)]
     pub fn camera_count(&self) -> usize {
-        self.cameras.lock().map(|g| g.len()).unwrap_or(0)
+        self.stats().0
     }
 }
 
@@ -230,25 +266,62 @@ mod tests {
     fn temporal_logit_fusion_corrects_noise_and_locks_for_early_exit() {
         let mut tr = CameraTracker::default();
         let bb = [100.0, 100.0, 300.0, 150.0];
-        let c = [(100.0, 100.0), (300.0, 100.0), (300.0, 150.0), (100.0, 150.0)];
+        let c = [
+            (100.0, 100.0),
+            (300.0, 100.0),
+            (300.0, 150.0),
+            (100.0, 150.0),
+        ];
 
         let m1 = tr.match_detections(&[bb]);
-        let r1 = tr.update_track_ocr(m1[0].0, &one_hot_plate("KA12O4BB", 0.55), 0.70, bb, c, 4.0, PlateShape::WideSingleLine);
-        assert!(r1.is_some() && !r1.as_ref().map(|x| x.locked).unwrap_or(true));
+        let r1 = tr.update_track_ocr(
+            m1[0].0,
+            &one_hot_plate("KA12O4BB", 0.55),
+            0.70,
+            bb,
+            c,
+            4.0,
+            PlateShape::WideSingleLine,
+        );
+        // Noisy non-UA read (O instead of 0, conf 0.55 < 0.60) is rejected on frame 1,
+        // while its log-probabilities are still accumulated for temporal fusion.
+        assert!(r1.is_none());
 
         let m2 = tr.match_detections(&[bb]);
-        let _ = tr.update_track_ocr(m2[0].0, &one_hot_plate("KA1204BB", 0.99), 0.98, bb, c, 4.0, PlateShape::WideSingleLine);
+        let _ = tr.update_track_ocr(
+            m2[0].0,
+            &one_hot_plate("KA1204BB", 0.99),
+            0.98,
+            bb,
+            c,
+            4.0,
+            PlateShape::WideSingleLine,
+        );
 
         let m3 = tr.match_detections(&[bb]);
-        let r3 = tr.update_track_ocr(m3[0].0, &one_hot_plate("KA1204BB", 0.99), 0.98, bb, c, 4.0, PlateShape::WideSingleLine);
-        assert_eq!(r3.as_ref().map(|x| x.plate.display_plate.as_str()), Some("KA1204BB"));
+        let r3 = tr.update_track_ocr(
+            m3[0].0,
+            &one_hot_plate("KA1204BB", 0.99),
+            0.98,
+            bb,
+            c,
+            4.0,
+            PlateShape::WideSingleLine,
+        );
+        assert_eq!(
+            r3.as_ref().map(|x| x.plate.display_plate.as_str()),
+            Some("KA1204BB")
+        );
         assert_eq!(r3.as_ref().map(|x| x.locked), Some(true));
 
         // Frame 4: already locked -> Early Exit skips OCR and increments hits!
         let m4 = tr.match_detections(&[bb]);
         assert_eq!(m4[0].1, 4);
         assert!(m4[0].2);
-        assert_eq!(m4[0].3.as_ref().map(|p| p.display_plate.as_str()), Some("KA1204BB"));
+        assert_eq!(
+            m4[0].3.as_ref().map(|p| p.display_plate.as_str()),
+            Some("KA1204BB")
+        );
     }
 
     #[test]
@@ -268,12 +341,17 @@ mod tests {
         let reg = StreamRegistry::default();
         for i in 0..(MAX_CAMERAS + 40) {
             let cid = format!("cam_{i}");
-            assert!(reg.with_camera(&cid, |tr| tr.match_detections(&[])).is_some());
+            assert!(
+                reg.with_camera(&cid, |tr| tr.match_detections(&[]))
+                    .is_some()
+            );
         }
         assert!(reg.camera_count() <= MAX_CAMERAS);
 
         let mut tr = CameraTracker::default();
-        let many: Vec<[f32; 4]> = (0..100).map(|i| [i as f32 * 50.0, 0.0, i as f32 * 50.0 + 30.0, 20.0]).collect();
+        let many: Vec<[f32; 4]> = (0..100)
+            .map(|i| [i as f32 * 50.0, 0.0, i as f32 * 50.0 + 30.0, 20.0])
+            .collect();
         let res = tr.match_detections(&many);
         assert_eq!(res.len(), 100);
         assert!(tr.tracks.len() <= MAX_TRACKS_PER_CAMERA);

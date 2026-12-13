@@ -13,7 +13,12 @@ pub fn order_corners_clockwise(pts: [Point2D; 4]) -> [Point2D; 4] {
     ];
     with_angle.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-    let cw: [Point2D; 4] = [with_angle[0].1, with_angle[1].1, with_angle[2].1, with_angle[3].1];
+    let cw: [Point2D; 4] = [
+        with_angle[0].1,
+        with_angle[1].1,
+        with_angle[2].1,
+        with_angle[3].1,
+    ];
     let mut best_idx = 0usize;
     let mut best_sum = f32::INFINITY;
     for (i, &(x, y)) in cw.iter().enumerate() {
@@ -22,7 +27,12 @@ pub fn order_corners_clockwise(pts: [Point2D; 4]) -> [Point2D; 4] {
             best_idx = i;
         }
     }
-    [cw[best_idx], cw[(best_idx + 1) % 4], cw[(best_idx + 2) % 4], cw[(best_idx + 3) % 4]]
+    [
+        cw[best_idx],
+        cw[(best_idx + 1) % 4],
+        cw[(best_idx + 2) % 4],
+        cw[(best_idx + 3) % 4],
+    ]
 }
 
 pub fn compute_aspect_and_shape(corners: &[Point2D; 4]) -> (f32, PlateShape) {
@@ -30,7 +40,11 @@ pub fn compute_aspect_and_shape(corners: &[Point2D; 4]) -> (f32, PlateShape) {
     let w = 0.5 * ((tr.0 - tl.0).hypot(tr.1 - tl.1) + (br.0 - bl.0).hypot(br.1 - bl.1));
     let h = 0.5 * ((bl.0 - tl.0).hypot(bl.1 - tl.1) + (br.0 - tr.0).hypot(br.1 - tr.1));
     let ratio = w / h.max(1e-6);
-    let shape = if ratio < 2.6 { PlateShape::SquareMultiline } else { PlateShape::WideSingleLine };
+    let shape = if ratio < 2.6 {
+        PlateShape::SquareMultiline
+    } else {
+        PlateShape::WideSingleLine
+    };
     (ratio, shape)
 }
 
@@ -44,10 +58,22 @@ pub fn expand_quad_outward(corners: [Point2D; 4], pad_x: f32, pad_y: f32) -> [Po
     let (lx, ly) = (bl.0 - tl.0, bl.1 - tl.1);
     let (rx, ry) = (br.0 - tr.0, br.1 - tr.1);
     [
-        (tl.0 - pad_x * tx - pad_y * lx, tl.1 - pad_x * ty - pad_y * ly),
-        (tr.0 + pad_x * tx - pad_y * rx, tr.1 + pad_x * ty - pad_y * ry),
-        (br.0 + pad_x * bx + pad_y * rx, br.1 + pad_x * by + pad_y * ry),
-        (bl.0 - pad_x * bx + pad_y * lx, bl.1 - pad_x * by + pad_y * ly),
+        (
+            tl.0 - pad_x * tx - pad_y * lx,
+            tl.1 - pad_x * ty - pad_y * ly,
+        ),
+        (
+            tr.0 + pad_x * tx - pad_y * rx,
+            tr.1 + pad_x * ty - pad_y * ry,
+        ),
+        (
+            br.0 + pad_x * bx + pad_y * rx,
+            br.1 + pad_x * by + pad_y * ry,
+        ),
+        (
+            bl.0 - pad_x * bx + pad_y * lx,
+            bl.1 - pad_x * by + pad_y * ly,
+        ),
     ]
 }
 
@@ -106,12 +132,19 @@ pub fn decode_yolo_pose(
             let ky = (raw[(6 + 2 * k) * num_anchors + i] - py) * inv_scale;
             *slot = (kx, ky);
         }
-        cands.push(PoseDetection { conf, bbox_xyxy: [x1, y1, x2, y2], corners: pts });
+        cands.push(PoseDetection {
+            conf,
+            bbox_xyxy: [x1, y1, x2, y2],
+            corners: pts,
+        });
     }
     cands.sort_by(|a, b| b.conf.total_cmp(&a.conf));
     let mut keep: Vec<PoseDetection> = Vec::new();
     for cand in cands {
-        if keep.iter().all(|k| bbox_iou(&k.bbox_xyxy, &cand.bbox_xyxy) < iou_thres) {
+        if keep
+            .iter()
+            .all(|k| bbox_iou(&k.bbox_xyxy, &cand.bbox_xyxy) < iou_thres)
+        {
             keep.push(cand);
         }
     }
@@ -131,11 +164,27 @@ mod tests {
 
     #[test]
     fn orders_corners_and_expands_outward() {
-        let pts = [(300.0, 250.0), (100.0, 200.0), (100.0, 250.0), (300.0, 200.0)];
+        let pts = [
+            (300.0, 250.0),
+            (100.0, 200.0),
+            (100.0, 250.0),
+            (300.0, 200.0),
+        ];
         let ordered = order_corners_clockwise(pts);
-        assert_eq!(ordered, [(100.0, 200.0), (300.0, 200.0), (300.0, 250.0), (100.0, 250.0)]);
+        assert_eq!(
+            ordered,
+            [
+                (100.0, 200.0),
+                (300.0, 200.0),
+                (300.0, 250.0),
+                (100.0, 250.0)
+            ]
+        );
         let exp = expand_quad_outward(ordered, 0.05, 0.10);
-        assert_eq!(exp, [(90.0, 195.0), (310.0, 195.0), (310.0, 255.0), (90.0, 255.0)]);
+        assert_eq!(
+            exp,
+            [(90.0, 195.0), (310.0, 195.0), (310.0, 255.0), (90.0, 255.0)]
+        );
     }
 
     #[test]

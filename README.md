@@ -1,13 +1,14 @@
-# 🇺🇦 avto-ocr — Ultra-Fast Rust + Tokio ALPR Server (UA / EU)
+# 🇺🇦 avto-ocr — UA-Focused Rust + Tokio ALPR Server (with Latin / EU-Format Support)
 
 ![avto-ocr — Ultra-Fast Ukrainian & EU License Plate Recognition](docs/banner.jpg)
 
+![CI](https://github.com/vlasenkofedor/avto-ocr/actions/workflows/ci.yml/badge.svg)
 ![License: MIT](https://img.shields.io/badge/Code%20License-MIT-yellow.svg)
-![E2E Hard-Case Exact Match](https://img.shields.io/badge/E2E%20Hard--Case%20Exact-97.66%25%20(1291%2F1322)-blue)
+![E2E Hard-Case Exact Match](https://img.shields.io/badge/E2E%20Hard--Case%20Exact-97.73%25%20(1292%2F1322)-blue)
 ![OCR Modern UA](https://img.shields.io/badge/OCR%20Modern%20UA-99.59%25%20(0.066%25%20CER)-brightgreen)
 ![Models Size](https://img.shields.io/badge/Default%20Models-4.65%20MiB%20(A16W8)-brightgreen)
 ![Binary Size](https://img.shields.io/badge/Release%20Binary-25.98%20MiB-brightgreen)
-![HTTP Throughput](https://img.shields.io/badge/HTTP%20Short%20Load-78.8%20req%2Fs%20(x86__64)-informational)
+![HTTP Throughput](https://img.shields.io/badge/HTTP%20Short%20Load-79.4%20req%2Fs%20(x86__64)-informational)
 ![Soak Test](https://img.shields.io/badge/24--72h%20Soak%20Test-NOT%20MEASURED-lightgrey)
 
 ---
@@ -19,9 +20,9 @@
 | 📦 | **Tiny Model Footprint** | **`4.65 MiB`** combined (`YOLO26n-pose v2.2 A16W8` `3.38 MiB` + `CCT-XS v2.2 GAB A16W8` `1.27 MiB`) |
 | 🦀 | **Zero-Bloat Native Binary** | **`25.98 MiB`** stripped Rust binary (`27,241,648` B), **zero Python**, **zero OpenCV**, **`203.9 ms`** cold start |
 | 🧠 | **Low Memory Usage** | **`~114 MB`** Peak RSS (`1×1` worker), **`313 MB`** Peak RSS (`2×2` workers under 1,000-req load) |
-| ⚡ | **Fast CPU Inference** | **`22.01 ms`** mean server inference (`14.56 ms` detect + `7.45 ms` OCR) — **`40.6 req/s`** (1 client) / **`78.8 req/s`** (4 clients, `2×2`) / **`163.0 req/s`** (`448×256` 16:9, `4×1`) / **`257.9 req/s`** crop-only (`?crop=true`) |
-| 🇺🇦 | **Built for Ukraine (DSTU 4278:2021 & MVS 2026)** | **`97.66%`** E2E Exact Match (`1,291/1,322` labeled hard-case imgs), **`99.59%`** OCR Exact Match (`0.066%` CER / `99.934%` char acc) on modern UA plates; native Cyrillic + Latin + 12-homoglyph disambiguation, 2-line/square, transit, EV, diplomatic & custom plates |
-| 🛡️ | **Audited & Reproducible** | Every metric tagged (`MEASURED` / `REPORTED` / `RECALCULATED` / `ESTIMATED` / `NOT MEASURED`) with raw counts, 95% Wilson CIs, and SHA-256 hashes |
+| ⚡ | **Fast CPU Inference** | **`22.01 ms`** mean server inference (`14.56 ms` detect + `7.45 ms` OCR) — **`40.6 req/s`** (1 client) / **`79.4 req/s`** (4 clients, `2×2`) / **`163.0 req/s`** (`448×256` 16:9, `4×1`) / **`257.9 req/s`** crop-only (`?crop=true`) |
+| 🇺🇦 | **UA-Focused ALPR (DSTU 4278:2021 & MVS 2026 + Latin/EU Formats)** | **`97.73%`** E2E Exact Match (`1,292/1,322` labeled hard-case imgs), **`99.59%`** OCR Exact Match (`0.066%` CER / `99.934%` char acc) on modern UA plates; native Cyrillic + Latin + 12-homoglyph disambiguation, 2-line/square, transit, EV, diplomatic & custom plates |
+| 📡 | **Production Observability & CI** | Prometheus `GET /metrics` (stage latencies, in-flight, accept/reject counters, active tracks), bounded `StreamRegistry` (`256` cams / `300s` TTL), decompression-bomb protection, and GitHub Actions CI (`fmt`, `clippy -D warnings`, `test`, HTTP smoke) |
 
 - **Audited Commits:** `21bde4a` (initial audit) → `0412112` (tracker fix + Stage 2 technical evidence, `2026-12-13`)
 - **Audit Artifacts:** [docs/benchmark/ALPR_BENCHMARK_AUDIT.md](docs/benchmark/ALPR_BENCHMARK_AUDIT.md) | [benchmarks/audit_2026_12_13.json](benchmarks/audit_2026_12_13.json) | [benchmarks/stage2_evidence_2026_12_13.json](benchmarks/stage2_evidence_2026_12_13.json)
@@ -34,15 +35,15 @@ Evidence labels: `MEASURED` (reproduced on current commit & dataset), `REPORTED`
 
 | Metric | Result | Evaluation Scope | Status |
 |---|---:|---|---|
-| 🎯 **UA End-to-End Exact Match** | **97.66%** (`1,291/1,322`, 95% CI `[96.69, 98.34]`) | `false_negatives/manifest.csv` (5 labeled hard-case categories, `POST /recognize`) | `MEASURED` / `RECALCULATED` |
-| 🔍 **Hard-Condition Detection Rate** | **95.67%** (`287/300`, 95% CI `[92.73, 97.45]`) | `false_negatives/06_hard_conditions` (no text GT, `POST /recognize`) | `MEASURED` |
+| 🎯 **UA End-to-End Exact Match** | **97.73%** (`1,292/1,322`, 95% CI `[96.78, 98.41]`) | `false_negatives/manifest.csv` (5 labeled hard-case categories, `POST /recognize`, strict EU filter) | `MEASURED` |
+| 🔍 **Hard-Condition Accepted Rate** | **95.67%** (`287/300`, 95% CI `[92.73, 97.45]`) | `false_negatives/06_hard_conditions` (no text GT, `POST /recognize`) | `MEASURED` |
 | 🔤 **OCR Exact Match (Modern UA)** | **99.59%** (`2,409/2,419` unseen, CI `[99.24, 99.78]`; **`0.066%` CER**) | `test_ocr_2025`: `0` exact image duplicates; `34/2,453` (`1.39%`) plate-string overlaps; separate unseen-plate eval (`2,419` imgs) | `MEASURED` |
 | 📐 **Detector Quality (`UA val`, `A16W8`)** | **P `93.30%` / R `97.15%`** (`mIoU 0.899`, `0.0756 FP/img`) | `2,461` imgs (`2,665` GT boxes, `IoU ≥ 0.50`, `conf ≥ 0.25`); PyTorch `mAP@50 = 97.22%`, `mAP@50:95 = 80.06%` (`REPORTED`) | `MEASURED` |
 | 🇨🇳 **CCPD Stress Detector Recall** | **100.0%** (`700/700` across 7×100 subsets, `v2.2 A16W8`) | Foreign-domain Chinese plates (detector only; separate historical `test_ccpd_hard` `800` imgs `v2 INT8` = `99.88%` `REPORTED`) | `MEASURED` |
-| 🚫 **Single-Frame False Positive Rate** | **2.00%** (`4/200`, 95% CI `[0.78, 5.03]`) | `hard_neg` zero-plate images (`POST /recognize`) | `MEASURED` |
-| 🔐 **Temporal 3-Frame Negative Check** | **0.00%** (`0/200` locked, 95% CI `[0.00, 1.88]`) | `POST /stream/frame` (`tracker.rs:107` fixed in `0412112`); `<0.01%` event-level FAR **NOT VALIDATED** (needs `~30,000` real negative events) | `MEASURED` (`n=200`) / `NOT VALIDATED` (`<0.01%`) |
-| ⚡ **HTTP Short Load Throughput** | **78.8 req/s** (`1,000/1,000` ok, `0` timeouts) | `1,000` reqs (`4` clients, `2×2` workers, `736×1321` JPEG, Ryzen 9 9950X) | `MEASURED` |
-| ⏱️ **HTTP Short Load p95 / p99 Latency** | **60.22 ms** / **63.96 ms** (max `72.47 ms`) | Same `1,000`-req short load (`mean 50.67 ms`, `p50 49.22 ms`; sequential `mean 24.35 ms`) | `MEASURED` |
+| 🚫 **Single-Frame False Positive Rate** | **1.00%** (`2/200`, 95% CI `[0.27, 3.57]`) | `hard_neg` zero-plate images (`POST /recognize`, down from `2.00%` after closing loose EU mask) | `MEASURED` |
+| 🔐 **Temporal 3-Frame Negative Check** | **0.00%** (`0/200` locked, 95% CI `[0.00, 1.88]`) | `POST /stream/frame` (`tracker.rs:107` fixed); `<0.01%` event-level FAR **NOT VALIDATED** (needs `≥30,000` real negative approaches) | `MEASURED` (`n=200`) / `NOT VALIDATED` (`<0.01%`) |
+| ⚡ **HTTP Short Load Throughput** | **79.4 req/s** (`1,000/1,000` ok, `0` timeouts) | `1,000` reqs (`4` clients, `2×2` workers, `736×1321` JPEG, Ryzen 9 9950X) | `MEASURED` |
+| ⏱️ **HTTP Short Load p95 / p99 Latency** | **58.41 ms** / **62.65 ms** (max `70.06 ms`) | Same `1,000`-req short load (`mean 50.21 ms`, `p50 49.21 ms`; sequential `mean 24.35 ms`) | `MEASURED` |
 | ⏳ **24–72 h Long-Running Soak Test** | Not available | Multi-camera stability, memory leak & thermal throttle verification | `NOT MEASURED` |
 
 > ⚠️ **Important:** Test-set accuracy is **not** production accuracy. `false_negatives/manifest.csv` is a curated hard-case benchmark, not a random traffic sample. Do **not** deploy for unattended automated barrier control until event-level False Acceptance Rate is validated on `≥30,000` real negative vehicle approaches and an external whitelist/authorization layer is integrated.
@@ -53,16 +54,17 @@ Evidence labels: `MEASURED` (reproduced on current commit & dataset), `REPORTED`
 
 ### 1.1 End-to-End Exact Match (`POST /recognize`, `MEASURED`)
 
-Evaluated on live `POST /recognize` (`workers=2, intra_threads=2`). Includes detector misses, warp errors, OCR decoding errors, and Joint Anti-FP Gate rejections.
+Evaluated on live `POST /recognize` (`workers=2, intra_threads=2`). **Accepted Results** counts images that produced at least one plate after passing YOLO, geometry validation, OCR, and the Joint Anti-FP Gate (raw YOLO detector recall on the `1,322` labeled images is **`1,322/1,322 = 100.00%`**, see §1.2).
 
-| Category (`false_negatives/manifest.csv`) | Images | Detected | Detection Rate (95% Wilson CI) | Exact Matches | End-to-End Exact Match (95% Wilson CI) |
+| Category (`false_negatives/manifest.csv`) | Images | Accepted Results | Accepted Rate (95% Wilson CI) | Exact Matches | End-to-End Exact Match (95% Wilson CI) |
 |---|---:|---:|---:|---:|---:|
 | `01_homoglyphs` | 300 | 300 | 100.00% `[98.74, 100.00]` | 299 | **99.67%** `[98.14, 99.94]` |
 | `02_two_lines` | 122 | 122 | 100.00% `[96.95, 100.00]` | 117 | **95.90%** `[90.76, 98.24]` |
 | `03_transit` | 300 | 300 | 100.00% `[98.74, 100.00]` | 293 | **97.67%** `[95.26, 98.87]` |
 | `04_old_standard` | 300 | 300 | 100.00% `[98.74, 100.00]` | 298 | **99.33%** `[97.60, 99.82]` |
 | `05_custom` | 300 | 298 | 99.33% `[97.60, 99.82]` | 284 | **94.67%** `[91.51, 96.69]` |
-| **Weighted Aggregate (labeled only)** | **1,322** | **1,320** | **99.85%** `[99.45, 99.96]` | **1,291** | **97.66%** `[96.69, 98.34]` |
+| **Weighted Aggregate (baseline audit `21bde4a`)** | **1,322** | **1,320** | **99.85%** `[99.45, 99.96]` | **1,291** | **97.66%** `[96.69, 98.34]` |
+| **Weighted Aggregate (strict EU filter, current)** | **1,322** | **1,320** | **99.85%** `[99.45, 99.96]` | **1,292** | **97.73%** `[96.78, 98.41]` |
 | `06_hard_conditions` *(no text GT)* | 300 | 287 | **95.67%** `[92.73, 97.45]` | N/A | No text ground truth |
 
 ### 1.2 End-to-End Failure Stage Decomposition (`1,322` Labeled Images, `MEASURED`)
@@ -144,17 +146,19 @@ CCPD contains **Chinese license plates** outside the UA/EU OCR alphabet. Do **no
 
 Four distinct operations must **not** be conflated: **(1)** Recognition accepted by HTTP gate → **(2)** Valid UA/EU format match → **(3)** External whitelist match → **(4)** Barrier authorization. This server implements **(1)** and **(2)** and outputs `canonical_key` / `fuzzy_key`; **(3)** and **(4)** are external.
 
-- **Single-Frame Anti-FP Gate (`src/domain/normalizer.rs`):** Standard DSTU/EU mask matches require `det_conf ≥ 0.25`, `ocr_conf ≥ 0.42`, `len ≥ 6`; non-standard reads require `det_conf ≥ 0.35`, `ocr_conf ≥ 0.60`, `mean_entropy ≤ 1.25`, `len ≥ 3`.
-- **Temporal Tracking (`POST /stream/frame`):** IoU tracking + weighted log-probability fusion + lock after `≥3` consecutive frames (`conf ≥ 0.96`). The `src/domain/tracker.rs:107` multi-detection panic discovered during the initial audit was **fixed in commit `0412112`** with a regression unit test (`handles_multiple_detections_on_first_frame_without_panic`).
+- **Single-Frame Anti-FP Gate (`src/domain/normalizer.rs`):** Strict UA DSTU matches require `det_conf ≥ 0.25`, `ocr_conf ≥ 0.42`, `len ≥ 6`; all other reads (structured EU formats & custom plates) require `det_conf ≥ 0.35`, `ocr_conf ≥ 0.60`, `mean_entropy ≤ 1.25`, `len ≥ 3`.
+- **Temporal Tracking (`POST /stream/frame`):** IoU tracking + weighted log-probability fusion + lock after `≥3` consecutive frames (`conf ≥ 0.96`), bounded to `256` active cameras (`300s` idle TTL + LRU eviction) and `64` tracks/camera.
 
-### Negative Scenarios & Unsupported-Domain False Acceptance (`MEASURED` / `NOT MEASURED`)
+### Negative Scenarios & Unsupported-Domain Acceptance Rate (`MEASURED` / `NOT MEASURED`)
 
-| Scenario | Samples / Events | False Accepts | FAR (95% Wilson CI) | Status |
+> **Terminology note:** **Unsupported-Domain Acceptance Rate** measures how often out-of-domain foreign plates (Chinese CCPD) produce an accepted HTTP response — it is **not** an access-control False Acceptance Rate (whitelist & barrier authorization are external).
+
+| Scenario | Samples / Events | Accepted | Rate (95% Wilson CI) | Status |
 |---|---:|---:|---:|---|
-| Zero-plate hard negatives (`POST /recognize`, single-frame) | `200` images | `4` | **2.00%** `[0.78, 5.03]` | `MEASURED` |
-| Zero-plate hard negatives (`POST /stream/frame`, 3-frame lock) | `200` static events | **0** | **0.00%** `[0.00, 1.88]` | `MEASURED` *(cannot validate `<0.01%`)* |
-| **Unsupported-Domain FAR** (CCPD Chinese → any HTTP accept / loose EU mask) | `700` images | `464` | **66.29%** `[62.71, 69.69]` | `MEASURED` *(loose `is_standard_eu_plate`)* |
-| **Unsupported-Domain FAR** (CCPD Chinese → strict UA DSTU mask) | `700` images | `220` | **31.43%** `[28.10, 34.96]` | `MEASURED` |
+| Zero-plate hard negatives (`POST /recognize`, single-frame, strict EU filter) | `200` images | `2` | **1.00%** `[0.27, 3.57]` *(was `2.00%`)* | `MEASURED` |
+| Zero-plate hard negatives (`POST /stream/frame`, 3-frame lock) | `200` static events | **0** | **0.00%** `[0.00, 1.88]` | `MEASURED` *(does not prove `<0.01%`)* |
+| **Unsupported-Domain Acceptance Rate** (CCPD Chinese → HTTP accept, strict EU filter) | `700` images | `240` | **34.29%** `[30.86, 37.88]` *(down from `66.29%`)* | `MEASURED` |
+| **Unsupported-Domain Acceptance Rate** (CCPD Chinese → strict UA DSTU match) | `700` images | `238` | **34.00%** `[30.58, 37.59]` | `MEASURED` |
 | Empty road / vehicles without plates / ad boards / reflections / partial plates | — | — | — | `NOT MEASURED` |
 | Independent negative vehicle approaches (`<0.01%` claim) | `≥30,000` needed | — | **NOT VALIDATED** | `NOT MEASURED` |
 
@@ -183,7 +187,7 @@ Measured on **AMD Ryzen 9 9950X (Linux x86_64)** using `samples/00_full_wog_0.jp
 | Concurrency `2` (`v2.2 A16W8`) | 200 | `2 × 2` | 2 | **75.1 req/s** | `26.42 / 26.05 / 29.85 / 31.82 ms` | — | `MEASURED` |
 | Concurrency `4` (`v2.2 A16W8`) | 200 | `2 × 2` | 4 | **78.4 req/s** | `50.51 / 49.93 / 60.59 / 63.49 ms` | — | `MEASURED` |
 | Concurrency `8` (`v2.2 A16W8`) | 200 | `2 × 2` | 8 | **75.8 req/s** | `103.62 / 102.56 / 121.78 / 126.27 ms` | — | `MEASURED` |
-| **1,000-req Short Load** (`v2.2 A16W8`) | 1,000 | `2 × 2` | 4 | **78.8 req/s** (`0` errs) | `50.67 / 49.22 / 60.22 / 63.96 ms` (max `72.47`) | `313.0 MB` | `MEASURED` |
+| **1,000-req Short Load** (`v2.2 A16W8`, hardened) | 1,000 | `2 × 2` | 4 | **79.4 req/s** (`0` errs) | `50.21 / 49.21 / 58.41 / 62.65 ms` (max `70.06`) | `313.0 MB` | `MEASURED` |
 | Single-Worker Baseline (`v2.2 A16W8`) | 40 | `1 × 1` | 1 | **32.3 req/s** | `30.91 / 30.83 / 31.72 / — ms` | `114.4 MB` | `REPORTED` |
 | 4-Worker Throughput (`v2.2 A16W8`) | 40 | `4 × 1` | 4 | **108.1 req/s** | `35.94 / 35.14 / 41.19 / — ms` | `363.7 MB` | `REPORTED` |
 | 16:9 `448×256` Detector (`v2.2 GAB`) | 40 | `4 × 1` | 4 | **163.0 req/s** | `24.18 / 23.81 / 27.06 / — ms` | `280.9 MB` | `REPORTED` |
@@ -212,9 +216,10 @@ Max request body: **`16 MiB`** (`DefaultBodyLimit::max(16 * 1024 * 1024)`). Acce
 
 | Endpoint | Purpose | Status Codes | Status |
 |---|---|---|---|
-| `GET /health` | Readiness, worker config, Linux SoC thermal state | `200 OK` | Implemented |
+| `GET /health` | Readiness, worker config, `in_flight`, active cameras/tracks, Linux SoC thermal state | `200 OK` | Implemented |
+| `GET /metrics` | Prometheus text exposition metrics (requests, 4xx/5xx, in-flight, stage latency, rejections, tracks) | `200 OK` | Implemented |
 | `POST /recognize[?crop=true]` | Single-image detection + OCR + normalization (`?crop=true` skips YOLO) | `200 OK`, `400 Bad Request`, `500 Internal Error` | Implemented |
-| `POST /stream/frame?camera_id=<id>` | Multi-frame IoU tracking + temporal logit fusion + 3-frame lock | `200 OK`, `400 Bad Request`, `500 Internal Error` | Implemented |
+| `POST /stream/frame?camera_id=<id>` | Multi-frame IoU tracking + temporal logit fusion + 3-frame lock (`camera_id`: `1..=128` B) | `200 OK`, `400 Bad Request`, `500 Internal Error` | Implemented |
 
 <details>
 <summary>Example JSON responses (<code>GET /health</code> &amp; <code>POST /recognize</code>)</summary>
