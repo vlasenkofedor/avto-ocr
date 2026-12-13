@@ -1,0 +1,283 @@
+{
+  "audit_date_utc": "2026-12-13T16:51:28Z",
+  "git_commit": "21bde4af3242c169fbb035e875d0c11085d87201",
+  "e2e_false_negatives": {
+    "total_images": 1622,
+    "labeled_images": 1322,
+    "weighted_exact_matches": 1291,
+    "weighted_exact_pct": 97.66,
+    "weighted_exact_wilson_95": [
+      96.69,
+      98.34
+    ],
+    "weighted_fuzzy_matches": 1291,
+    "weighted_fuzzy_pct": 97.66,
+    "categories": {
+      "01_homoglyphs": {
+        "n": 300,
+        "detected": 300,
+        "det_rate_pct": 100.0,
+        "det_wilson_95": [
+          98.74,
+          100.0
+        ],
+        "exact_matches": 299,
+        "exact_pct": 99.67,
+        "exact_wilson_95": [
+          98.14,
+          99.94
+        ],
+        "fuzzy_matches": 299,
+        "fuzzy_pct": 99.67
+      },
+      "02_two_lines": {
+        "n": 122,
+        "detected": 122,
+        "det_rate_pct": 100.0,
+        "det_wilson_95": [
+          96.95,
+          100.0
+        ],
+        "exact_matches": 117,
+        "exact_pct": 95.9,
+        "exact_wilson_95": [
+          90.76,
+          98.24
+        ],
+        "fuzzy_matches": 117,
+        "fuzzy_pct": 95.9
+      },
+      "03_transit": {
+        "n": 300,
+        "detected": 300,
+        "det_rate_pct": 100.0,
+        "det_wilson_95": [
+          98.74,
+          100.0
+        ],
+        "exact_matches": 293,
+        "exact_pct": 97.67,
+        "exact_wilson_95": [
+          95.26,
+          98.87
+        ],
+        "fuzzy_matches": 293,
+        "fuzzy_pct": 97.67
+      },
+      "04_old_standard": {
+        "n": 300,
+        "detected": 300,
+        "det_rate_pct": 100.0,
+        "det_wilson_95": [
+          98.74,
+          100.0
+        ],
+        "exact_matches": 298,
+        "exact_pct": 99.33,
+        "exact_wilson_95": [
+          97.6,
+          99.82
+        ],
+        "fuzzy_matches": 298,
+        "fuzzy_pct": 99.33
+      },
+      "05_custom": {
+        "n": 300,
+        "detected": 298,
+        "det_rate_pct": 99.33,
+        "det_wilson_95": [
+          97.6,
+          99.82
+        ],
+        "exact_matches": 284,
+        "exact_pct": 94.67,
+        "exact_wilson_95": [
+          91.51,
+          96.69
+        ],
+        "fuzzy_matches": 284,
+        "fuzzy_pct": 94.67
+      },
+      "06_hard_conditions": {
+        "n": 300,
+        "detected": 287,
+        "det_rate_pct": 95.67,
+        "det_wilson_95": [
+          92.73,
+          97.45
+        ],
+        "exact_matches": null,
+        "exact_pct": null,
+        "exact_wilson_95": null,
+        "fuzzy_matches": null,
+        "fuzzy_pct": null
+      }
+    }
+  },
+  "ccpd_stage_breakdown": {
+    "ccpd_db": {
+      "n": 100,
+      "raw_detector_detected": 100,
+      "raw_detector_pct": 100.0,
+      "geometry_gate_passed": 100,
+      "http_gate_accepted": 78,
+      "http_gate_pct": 78.0,
+      "rejected_by_ocr_and_antifp_gate": 22
+    },
+    "ccpd_blur": {
+      "n": 100,
+      "raw_detector_detected": 100,
+      "raw_detector_pct": 100.0,
+      "geometry_gate_passed": 100,
+      "http_gate_accepted": 53,
+      "http_gate_pct": 53.0,
+      "rejected_by_ocr_and_antifp_gate": 47
+    },
+    "ccpd_fn": {
+      "n": 100,
+      "raw_detector_detected": 100,
+      "raw_detector_pct": 100.0,
+      "geometry_gate_passed": 100,
+      "http_gate_accepted": 62,
+      "http_gate_pct": 62.0,
+      "rejected_by_ocr_and_antifp_gate": 38
+    },
+    "ccpd_rotate": {
+      "n": 100,
+      "raw_detector_detected": 100,
+      "raw_detector_pct": 100.0,
+      "geometry_gate_passed": 100,
+      "http_gate_accepted": 69,
+      "http_gate_pct": 69.0,
+      "rejected_by_ocr_and_antifp_gate": 31
+    },
+    "ccpd_tilt": {
+      "n": 100,
+      "raw_detector_detected": 100,
+      "raw_detector_pct": 100.0,
+      "geometry_gate_passed": 100,
+      "http_gate_accepted": 73,
+      "http_gate_pct": 73.0,
+      "rejected_by_ocr_and_antifp_gate": 27
+    },
+    "ccpd_weather": {
+      "n": 100,
+      "raw_detector_detected": 100,
+      "raw_detector_pct": 100.0,
+      "geometry_gate_passed": 100,
+      "http_gate_accepted": 69,
+      "http_gate_pct": 69.0,
+      "rejected_by_ocr_and_antifp_gate": 31
+    },
+    "ccpd_challenge": {
+      "n": 100,
+      "raw_detector_detected": 100,
+      "raw_detector_pct": 100.0,
+      "geometry_gate_passed": 100,
+      "http_gate_accepted": 60,
+      "http_gate_pct": 60.0,
+      "rejected_by_ocr_and_antifp_gate": 40
+    }
+  },
+  "negative_event_far": {
+    "negative_images_tested": 200,
+    "single_frame_fp_count": 4,
+    "single_frame_fp_pct": 2.0,
+    "single_frame_fp_wilson_95": [
+      0.78,
+      5.03
+    ],
+    "stream_3frame_event_far": "BLOCKED_BY_TRACKER_PANIC_AT_src/domain/tracker.rs:107",
+    "stream_defect_note": "POST /stream/frame panicked (exit 134, index out of bounds len 0 index 0) when a new camera received >=2 detections in a single frame because matched_track_idx was not grown when pushing new tracks."
+  },
+  "short_http_load_1000": {
+    "requests_total": 1000,
+    "completed": 1000,
+    "failed": 0,
+    "timeouts": 0,
+    "warmup_requests": 20,
+    "concurrency": 4,
+    "workers": 2,
+    "intra_threads": 2,
+    "wall_s": 12.7,
+    "throughput_req_per_s": 78.8,
+    "mean_ms": 50.66,
+    "p50_ms": 49.88,
+    "p95_ms": 57.89,
+    "p99_ms": 63.01,
+    "max_ms": 65.0,
+    "server_peak_rss_mb": 365.2
+  },
+  "layered_leakage_ocr": {
+    "test_ocr_2025": {
+      "n": 2453,
+      "exact_sha256_dups": 0,
+      "filename_overlap": 2453,
+      "plate_string_overlap": 34,
+      "plate_string_overlap_pct": 1.39,
+      "unseen_plate_n": 2419,
+      "unseen_plate_exact": 2409,
+      "unseen_plate_exact_pct": 99.59,
+      "unseen_plate_wilson_95": [
+        99.24,
+        99.78
+      ]
+    },
+    "test_ocr_1995": {
+      "n": 3579,
+      "exact_sha256_dups": 738,
+      "filename_overlap": 3579,
+      "plate_string_overlap": 2912,
+      "plate_string_overlap_pct": 81.36,
+      "unseen_plate_n": 667,
+      "unseen_plate_exact": 660,
+      "unseen_plate_exact_pct": 98.95,
+      "unseen_plate_wilson_95": [
+        97.85,
+        99.49
+      ]
+    },
+    "test_transit": {
+      "n": 2075,
+      "exact_sha256_dups": 0,
+      "filename_overlap": 2075,
+      "plate_string_overlap": 9,
+      "plate_string_overlap_pct": 0.43,
+      "unseen_plate_n": 2066,
+      "unseen_plate_exact": 2047,
+      "unseen_plate_exact_pct": 99.08,
+      "unseen_plate_wilson_95": [
+        98.57,
+        99.41
+      ]
+    },
+    "test_custom": {
+      "n": 649,
+      "exact_sha256_dups": 66,
+      "filename_overlap": 649,
+      "plate_string_overlap": 176,
+      "plate_string_overlap_pct": 27.12,
+      "unseen_plate_n": 473,
+      "unseen_plate_exact": 447,
+      "unseen_plate_exact_pct": 94.5,
+      "unseen_plate_wilson_95": [
+        92.07,
+        96.22
+      ]
+    },
+    "test_options2_2d": {
+      "n": 928,
+      "exact_sha256_dups": 0,
+      "filename_overlap": 928,
+      "plate_string_overlap": 191,
+      "plate_string_overlap_pct": 20.58,
+      "unseen_plate_n": 737,
+      "unseen_plate_exact": 695,
+      "unseen_plate_exact_pct": 94.3,
+      "unseen_plate_wilson_95": [
+        92.39,
+        95.76
+      ]
+    }
+  }
+}

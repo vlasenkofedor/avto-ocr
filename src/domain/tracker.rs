@@ -119,6 +119,7 @@ impl CameraTracker {
                 let id = self.next_id;
                 self.next_id += 1;
                 self.tracks.push(Track::new(id, bb));
+                matched_track_idx.push(true);
                 out.push((id, false, None));
             }
         }
@@ -218,5 +219,17 @@ mod tests {
         let m4 = tr.match_detections(&[bb]);
         assert!(m4[0].1);
         assert_eq!(m4[0].2.as_ref().map(|p| p.display_plate.as_str()), Some("KA1204BB"));
+    }
+
+    #[test]
+    fn handles_multiple_detections_on_first_frame_without_panic() {
+        let mut tr = CameraTracker::default();
+        let b1 = [10.0, 10.0, 110.0, 40.0];
+        let b2 = [200.0, 10.0, 300.0, 40.0];
+        let b3 = [400.0, 10.0, 500.0, 40.0];
+        let matched = tr.match_detections(&[b1, b2, b3]);
+        assert_eq!(matched.len(), 3);
+        assert_ne!(matched[0].0, matched[1].0);
+        assert_ne!(matched[1].0, matched[2].0);
     }
 }
