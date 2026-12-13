@@ -182,6 +182,36 @@ pub fn viterbi_decode_dstu(probs: &[f32]) -> (String, f32) {
     (raw, mean_conf)
 }
 
+/// Joint Anti-FP gate combining detector confidence, OCR confidence, slot entropy, and DSTU/EU mask validity.
+pub fn passes_joint_anti_fp_gate(det_conf: f32, ocr_conf: f32, mean_entropy: f32, char_len: usize, is_std_mask: bool) -> bool {
+    if char_len < 3 {
+        return false;
+    }
+    if is_std_mask {
+        return det_conf >= 0.25 && ocr_conf >= 0.42 && char_len >= 6;
+    }
+    det_conf >= 0.35 && ocr_conf >= 0.60 && mean_entropy <= 1.25
+}
+
+/// Computes mean Shannon entropy across active (non-pad) OCR slots.
+pub fn active_slot_entropy(probs: &[f32], active_len: usize) -> f32 {
+    if active_len == 0 {
+        return 10.0;
+    }
+    let vocab = ALPHABET.len();
+    let mut sum = 0.0f32;
+    for s in 0..active_len.min(MAX_PLATE_SLOTS) {
+        let row = &probs[s * vocab..(s + 1) * vocab];
+        let mut h = 0.0f32;
+        for &p in row {
+            let pc = p.max(1e-7);
+            h -= pc * pc.ln();
+        }
+        sum += h;
+    }
+    sum / active_len.min(MAX_PLATE_SLOTS) as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,5 +225,12 @@ mod tests {
 
         let (disp_c, _, canon_c, _, script_c) = disambiguate_plate("ДAШA");
         assert_eq!((disp_c.as_str(), canon_c.as_str(), script_c), ("ДАША", "ДAШA", PlateScript::Cyrillic));
+    }
+
+    #[test]
+    fn joint_anti_fp_gate_filters_noisy_non_standard() {
+        assert!(passes_joint_anti_fp_gate(0.30, 0.45, 0.9, 8, true));
+        assert!(!passes_joint_anti_fp_gate(0.30, 0.45, 1.5, 4, false));
+        assert!(passes_joint_anti_fp_gate(0.60, 0.80, 0.5, 4, false));
     }
 }

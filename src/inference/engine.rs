@@ -11,7 +11,7 @@ use ort::{
 use crate::{
     domain::{
         geometry::{compute_aspect_and_shape, decode_yolo_pose, is_valid_plate_geometry, order_corners_clockwise},
-        normalizer::{disambiguate_plate, is_standard_eu_plate, is_standard_ua_plate, viterbi_decode_dstu},
+        normalizer::{active_slot_entropy, disambiguate_plate, is_standard_eu_plate, is_standard_ua_plate, passes_joint_anti_fp_gate, viterbi_decode_dstu},
         types::{DetectionMode, PlateResult, PlateShape, Point2D, RecognizeResponse, TimingsMs},
     },
     error::AlprError,
@@ -26,7 +26,6 @@ pub struct AlprWorker {
     pub pose_hw: (usize, usize),
     pub ocr_wh: (usize, usize),
     det_conf: f32,
-    min_ocr_conf: f32,
     crop_fallback_conf: f32,
 }
 
@@ -76,17 +75,19 @@ impl AlprWorker {
         );
         let pose_buf = Array4::<f32>::zeros((1, 3, pose_hw.0, pose_hw.1));
         let ocr_buf = Array4::<f32>::zeros((1, ocr_wh.1, ocr_wh.0, 3));
-        Ok(Self { pose_sess, ocr_sess, pose_buf, ocr_buf, pose_hw, ocr_wh, det_conf, min_ocr_conf: 0.52, crop_fallback_conf: 0.55 })
+        Ok(Self { pose_sess, ocr_sess, pose_buf, ocr_buf, pose_hw, ocr_wh, det_conf, crop_fallback_conf: 0.55 })
     }
 
-    fn run_ocr_buf(&mut self) -> Result<(String, f32), AlprError> {
+    fn run_ocr_buf(&mut self) -> Result<(String, f32, f32), AlprError> {
         let inp = TensorRef::from_array_view(self.ocr_buf.view()).map_err(|e| AlprError::Inference(e.to_string()))?;
         let outputs = self.ocr_sess.run(ort::inputs![inp]).map_err(|e| AlprError::Inference(e.to_string()))?;
         let (_, probs) = outputs[0].try_extract_tensor::<f32>().map_err(|e| AlprError::Inference(e.to_string()))?;
-        Ok(viterbi_decode_dstu(probs))
+        let (raw, conf) = viterbi_decode_dstu(probs);
+        let ent = active_slot_entropy(probs, raw.chars().count());
+        Ok((raw, conf, ent))
     }
 
-    fn run_ocr_batch(&mut self, rgb: &RgbImage, items: &[&[Point2D; 4]], pad_x: f32, pad_y: f32) -> Result<Vec<(String, f32)>, AlprError> {
+    fn run_ocr_batch(&mut self, rgb: &RgbImage, items: &[&[Point2D; 4]], pad_x: f32, pad_y: f32) -> Result<Vec<(String, f32, f32)>, AlprError> {
         let n = items.len();
         let (tw, th) = self.ocr_wh;
         let stride = th * tw * 3;
@@ -103,24 +104,31 @@ impl AlprWorker {
         let outputs = self.ocr_sess.run(ort::inputs![inp]).map_err(|e| AlprError::Inference(e.to_string()))?;
         let (_, probs) = outputs[0].try_extract_tensor::<f32>().map_err(|e| AlprError::Inference(e.to_string()))?;
         let per_plate = probs.len() / n.max(1);
-        Ok((0..n).map(|i| viterbi_decode_dstu(&probs[i * per_plate..(i + 1) * per_plate])).collect())
+        Ok((0..n)
+            .map(|i| {
+                let slice = &probs[i * per_plate..(i + 1) * per_plate];
+                let (raw, conf) = viterbi_decode_dstu(slice);
+                let ent = active_slot_entropy(slice, raw.chars().count());
+                (raw, conf, ent)
+            })
+            .collect())
     }
 
-    fn recognize_warped_adaptive(&mut self, rgb: &RgbImage, corners: &[Point2D; 4]) -> Result<(String, f32), AlprError> {
+    fn recognize_warped_adaptive(&mut self, rgb: &RgbImage, corners: &[Point2D; 4]) -> Result<(String, f32, f32), AlprError> {
         warp_plate_to_ocr_into(rgb, corners, 0.0, 0.0, self.ocr_wh, &mut self.ocr_buf);
-        let (r1, p1) = self.run_ocr_buf()?;
+        let (r1, p1, e1) = self.run_ocr_buf()?;
         let (_, _, canon1, _, _) = disambiguate_plate(&r1);
         let std1 = is_standard_ua_plate(&canon1) || is_standard_eu_plate(&canon1);
         if p1 < 0.82 || !std1 {
             warp_plate_to_ocr_into(rgb, corners, 0.025, 0.035, self.ocr_wh, &mut self.ocr_buf);
-            let (r2, p2) = self.run_ocr_buf()?;
+            let (r2, p2, e2) = self.run_ocr_buf()?;
             let (_, _, canon2, _, _) = disambiguate_plate(&r2);
             let std2 = is_standard_ua_plate(&canon2) || is_standard_eu_plate(&canon2);
             if (u8::from(std2), p2) > (u8::from(std1), p1) {
-                return Ok((r2, p2));
+                return Ok((r2, p2, e2));
             }
         }
-        Ok((r1, p1))
+        Ok((r1, p1, e1))
     }
 
     pub fn recognize_image(&mut self, rgb: &RgbImage, force_crop: bool) -> Result<RecognizeResponse, AlprError> {
@@ -152,7 +160,7 @@ impl AlprWorker {
             warp_ms = tw0.elapsed().as_secs_f32() * 1000.0;
 
             let to0 = Instant::now();
-            let mut ocr_reads: Vec<(String, f32)> = if valid.len() == 1 {
+            let mut ocr_reads: Vec<(String, f32, f32)> = if valid.len() == 1 {
                 vec![self.recognize_warped_adaptive(rgb, &valid[0].1)?]
             } else if valid.len() > 1 {
                 let refs: Vec<&[Point2D; 4]> = valid.iter().map(|v| &v.1).collect();
@@ -160,7 +168,7 @@ impl AlprWorker {
                 let retry_idx: Vec<usize> = first
                     .iter()
                     .enumerate()
-                    .filter_map(|(i, (r, p))| {
+                    .filter_map(|(i, (r, p, _))| {
                         let (_, _, c, _, _) = disambiguate_plate(r);
                         let is_std = is_standard_ua_plate(&c) || is_standard_eu_plate(&c);
                         if *p < 0.82 || !is_std { Some(i) } else { None }
@@ -169,13 +177,13 @@ impl AlprWorker {
                 if !retry_idx.is_empty() {
                     let retry_refs: Vec<&[Point2D; 4]> = retry_idx.iter().map(|&i| &valid[i].1).collect();
                     let second = self.run_ocr_batch(rgb, &retry_refs, 0.025, 0.035)?;
-                    for (i, (r2, p2)) in retry_idx.into_iter().zip(second) {
+                    for (i, (r2, p2, e2)) in retry_idx.into_iter().zip(second) {
                         let (_, _, c1, _, _) = disambiguate_plate(&first[i].0);
                         let (_, _, c2, _, _) = disambiguate_plate(&r2);
                         let std1 = is_standard_ua_plate(&c1) || is_standard_eu_plate(&c1);
                         let std2 = is_standard_ua_plate(&c2) || is_standard_eu_plate(&c2);
                         if (u8::from(std2), p2) > (u8::from(std1), first[i].1) {
-                            first[i] = (r2, p2);
+                            first[i] = (r2, p2, e2);
                         }
                     }
                 }
@@ -185,9 +193,10 @@ impl AlprWorker {
             };
             ocr_ms = to0.elapsed().as_secs_f32() * 1000.0;
 
-            for ((det, ordered, ratio, shape), (raw_ocr, ocr_conf)) in valid.into_iter().zip(ocr_reads.drain(..)) {
+            for ((det, ordered, ratio, shape), (raw_ocr, ocr_conf, mean_ent)) in valid.into_iter().zip(ocr_reads.drain(..)) {
                 let (disp, dstu, canon, fuzzy, script) = disambiguate_plate(&raw_ocr);
-                if canon.chars().count() >= 3 && ocr_conf >= self.min_ocr_conf {
+                let is_std = is_standard_ua_plate(&canon) || is_standard_eu_plate(&canon);
+                if passes_joint_anti_fp_gate(det.conf, ocr_conf, mean_ent, canon.chars().count(), is_std) {
                     results.push(PlateResult {
                         raw_ocr, display_plate: disp, dstu_cyrillic: dstu, canonical_key: canon, fuzzy_key: fuzzy,
                         script, shape, aspect_ratio: (ratio * 1000.0).round() / 1000.0,
@@ -201,7 +210,7 @@ impl AlprWorker {
         if results.is_empty() {
             let to0 = Instant::now();
             resize_direct_crop_into(rgb, self.ocr_wh, &mut self.ocr_buf);
-            let (raw_ocr, ocr_conf) = self.run_ocr_buf()?;
+            let (raw_ocr, ocr_conf, _ent) = self.run_ocr_buf()?;
             let (disp, dstu, canon, fuzzy, script) = disambiguate_plate(&raw_ocr);
             ocr_ms += to0.elapsed().as_secs_f32() * 1000.0;
 
