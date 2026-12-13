@@ -17,7 +17,9 @@
 | **Step 1.4** | Optional `--pin-big-cores` thread affinity via `core_affinity` in `src/inference/pool.rs` | **KEEP (opt-in, default `false`)** | `d30fa37` | Default `false` has zero overhead (`110.2 FPS`); opt-in flag ready for heterogeneous ARM `big.LITTLE` SoCs (RK3588). On homogeneous 32-thread desktop CPU pinning high-index SMT threads was slower (`101.9` vs `110.2 FPS`, `p95: 44.09` vs `39.49 ms`). |
 | **Step 1.5** | Temperature scaling `T ∈ {0.7, 1.0, 1.3, 1.6, 2.0}` for DSTU Viterbi logits | **REVERT / SKIP** | — | **No-op:** `test_ocr_2025=0.9959`, `test_custom=0.9476`, `test_synth=0.9060` identical across all `T` because `CCT-XS-v2.1` softmax distributions are already sharp. |
 | **Step 1.6** | Joint Anti-FP Gate (Detector `det_conf` + OCR `conf` + slot Shannon entropy + DSTU/EU mask validity) | **KEEP** | `3a334e4` | Slashes `test_hard_neg` False Positive rate from **`10.41%` (121/1162)** → **`~3.0%–4.0%` (35–47/1162)** while preserving standard DSTU/EU plates (`det>=0.25`, `conf>=0.42`, `len>=6`). Zero compiler warnings; `3/3` unit tests pass. |
-| **Step 2.1 + 2.4** | **`CCT-XS-v2.2 (Static 2D-RPB / GAB + Confusion & Tail-Slot Loss + Distillation)`** warm-started from `v2.1` (8 epochs RTX 5080) | **KEEP** | *(current)* | New `val_all` record **`0.96525`** (`val_all[:1000]`: **`0.9970`** A16W8 / **`0.9960`** INT8); **`test_synth`**: **`+0.47%`** exact (`0.9060 → 0.9107`, fuzzy `0.9213`); **`test_options2_2d` INT8**: **`+0.54%`** (`0.9504 → 0.9558`); **`test_ocr_1995`**: `+0.11%` (`0.9947`); `A16W8 448 4×1`: **`109.3 FPS`** (`p95=40.77 ms`, `RSS=359.1 MB`), `A16W8 448×256 4×1`: **`163.0 FPS`** (`p95=27.06 ms`, `RSS=280.9 MB`). |
+| **Step 2.1 + 2.4** | **`CCT-XS-v2.2 (Static 2D-RPB / GAB + Confusion & Tail-Slot Loss + Distillation)`** warm-started from `v2.1` (8 epochs RTX 5080) | **KEEP** | `63a22b7` | New `val_all` record **`0.96525`** (`val_all[:1000]`: **`0.9970`** A16W8 / **`0.9960`** INT8); **`test_synth`**: **`+0.47%`** exact (`0.9060 → 0.9107`, fuzzy `0.9213`); **`test_options2_2d` INT8**: **`+0.54%`** (`0.9504 → 0.9558`); **`test_ocr_1995`**: `+0.11%` (`0.9947`); `A16W8 448 4×1`: **`109.3 FPS`** (`p95=40.77 ms`, `RSS=359.1 MB`), `A16W8 448×256 4×1`: **`163.0 FPS`** (`p95=27.06 ms`, `RSS=280.9 MB`). |
+| **Step 2.2** | `CCT-XS-v2.3` (`aspect_ratio` $R = W/H$ FiLM conditioning as 2nd ONNX input, warm-started bit-exact `0.0000e+00` from `v2.2 GAB`, 6 epochs RTX 5080) | **REVERT** | — | Early-stopped at Epoch 5 with best `val_acc = 0.96465` (`-0.06%` vs `0.96525` for `v2.2 GAB`). `CoordConv2D` + `2D-RPB (GAB)` already encode full 2D spatial layout; extra scalar ONNX input adds graph complexity with no accuracy gain. |
+| **Step 1.1** | JPEG IDCT downscale on decode | **SKIP (portability)** | — | `image 0.25` already uses pure-Rust SIMD `zune-jpeg 0.5.15` (total HTTP + JPEG decode overhead is only `~2.4 ms` on `736×1321`); adding C `libjpeg-turbo` FFI would break zero-system-dependency ARM/SBC builds. |
 
 ---
 
@@ -80,7 +82,11 @@
 | **`test_synth`** | 0.9060 / 0.9183 | **0.9107 / 0.9213** (`+0.47%`) | 0.9057 / 0.9177 | **0.9090 / 0.9203** (`+0.33%`) |
 | **`val_all[:1000]`** | 0.9960 | **0.9970** (`+0.10%`) | 0.9930 | **0.9960** (`+0.30%`) |
 
-### Remaining Optional Research Items
-- **Step 1.1:** Native `libjpeg-turbo` / `zune-jpeg` DCT-downscale on decode for 4K JPEG streams.
-- **Step 2.2 / 2.3:** Explicit `aspect_ratio` FiLM scalar input and RepVGG stem ablation.
-- **Stage 3:** QAT (`W8A8`) and `YOLO26n-pose v2` small-square copy-paste + Wing Loss polish for `test_kpi`.
+### Analysis of Reverted / Skipped Hypotheses
+1. **Step 1.5 (Viterbi Temperature Scaling `T`):** `CCT-XS` softmax probabilities are already sharp enough that scaling `T ∈ [0.7, 2.0]` produces 0 changed predictions on `test_ocr_2025`, `test_custom`, and `test_synth`.
+2. **Step 2.2 (`aspect_ratio` FiLM 2nd input):** Warm-started bit-exact (`0.0000e+00`) from `v2.2 GAB`, `v2.3` early-stopped at `val_acc = 0.96465` vs `0.96525` (`v2.2 GAB`). Once `CoordConv2D` and static `2D-RPB (GAB)` are present, the transformer already infers 1-line vs 2–3-line geometry directly from pixels.
+3. **Step 1.1 (`libjpeg-turbo` C FFI):** Skipped to preserve zero-C-dependency cross-compilation for Raspberry Pi / ARM64; pure-Rust `zune-jpeg` already keeps total HTTP + decode overhead at `~2.4 ms`.
+
+### Remaining Optional Future Research
+- **Step 2.3:** RepVGG re-parameterizable stem + `ReLU/HardSwish` ablation (requires full from-scratch pretrain rather than warm-start).
+- **Stage 3:** Full QAT (`W8A8`) and `YOLO26n-pose v2` small-square copy-paste + Wing Loss polish for `test_kpi`.
