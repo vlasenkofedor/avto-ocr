@@ -1,47 +1,59 @@
-# avto-ocr — Rust + Tokio ALPR Server (UA / EU License Plate Recognition)
+# 🇺🇦 avto-ocr — Ultra-Fast Rust + Tokio ALPR Server (UA / EU)
 
 ![avto-ocr — Ultra-Fast Ukrainian & EU License Plate Recognition](docs/banner.jpg)
 
-![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
+![License: MIT](https://img.shields.io/badge/Code%20License-MIT-yellow.svg)
 ![E2E Hard-Case Exact Match](https://img.shields.io/badge/E2E%20Hard--Case%20Exact-97.66%25%20(1291%2F1322)-blue)
+![OCR Modern UA](https://img.shields.io/badge/OCR%20Modern%20UA-99.59%25%20(0.066%25%20CER)-brightgreen)
 ![Models Size](https://img.shields.io/badge/Default%20Models-4.65%20MiB%20(A16W8)-brightgreen)
 ![Binary Size](https://img.shields.io/badge/Release%20Binary-25.98%20MiB-brightgreen)
 ![HTTP Throughput](https://img.shields.io/badge/HTTP%20Short%20Load-78.8%20req%2Fs%20(x86__64)-informational)
 ![Soak Test](https://img.shields.io/badge/24--72h%20Soak%20Test-NOT%20MEASURED-lightgrey)
 
-Lightweight, multi-threaded **Rust + Tokio + Axum + ONNX Runtime (`ort`)** HTTP ALPR service for Ukrainian (DSTU 4278:2021, MVS 2026 special series, custom Cyrillic & Latin, two-line/square, transit) and European license plates — with **zero Python** and **zero OpenCV** runtime dependencies.
+---
 
-- **Default Models:** `YOLO26n-pose v2.2 A16W8` (`3.38 MiB`) + `CCT-XS v2.2 GAB A16W8` (`1.27 MiB`)
-- **Audited Commit:** `21bde4af3242c169fbb035e875d0c11085d87201` (2026-12-13)
-- **Full Independent Audit Report:** [docs/benchmark/ALPR_BENCHMARK_AUDIT.md](docs/benchmark/ALPR_BENCHMARK_AUDIT.md) | [benchmarks/audit_2026_12_13.json](benchmarks/audit_2026_12_13.json)
+## ✨ Key Highlights: Footprint, Speed & Accuracy
+
+| | Pillar | Verified Specification |
+|---|---|---|
+| 📦 | **Tiny Model Footprint** | **`4.65 MiB`** combined (`YOLO26n-pose v2.2 A16W8` `3.38 MiB` + `CCT-XS v2.2 GAB A16W8` `1.27 MiB`) |
+| 🦀 | **Zero-Bloat Native Binary** | **`25.98 MiB`** stripped Rust binary (`27,241,648` B), **zero Python**, **zero OpenCV**, **`203.9 ms`** cold start |
+| 🧠 | **Low Memory Usage** | **`~114 MB`** Peak RSS (`1×1` worker), **`313 MB`** Peak RSS (`2×2` workers under 1,000-req load) |
+| ⚡ | **Fast CPU Inference** | **`22.01 ms`** mean server inference (`14.56 ms` detect + `7.45 ms` OCR) — **`40.6 req/s`** (1 client) / **`78.8 req/s`** (4 clients, `2×2`) / **`163.0 req/s`** (`448×256` 16:9, `4×1`) / **`257.9 req/s`** crop-only (`?crop=true`) |
+| 🇺🇦 | **Built for Ukraine (DSTU 4278:2021 & MVS 2026)** | **`97.66%`** E2E Exact Match (`1,291/1,322` labeled hard-case imgs), **`99.59%`** OCR Exact Match (`0.066%` CER / `99.934%` char acc) on modern UA plates; native Cyrillic + Latin + 12-homoglyph disambiguation, 2-line/square, transit, EV, diplomatic & custom plates |
+| 🛡️ | **Audited & Reproducible** | Every metric tagged (`MEASURED` / `REPORTED` / `RECALCULATED` / `ESTIMATED` / `NOT MEASURED`) with raw counts, 95% Wilson CIs, and SHA-256 hashes |
+
+- **Audited Commits:** `21bde4a` (initial audit) → `0412112` (tracker fix + Stage 2 technical evidence, `2026-12-13`)
+- **Audit Artifacts:** [docs/benchmark/ALPR_BENCHMARK_AUDIT.md](docs/benchmark/ALPR_BENCHMARK_AUDIT.md) | [benchmarks/audit_2026_12_13.json](benchmarks/audit_2026_12_13.json) | [benchmarks/stage2_evidence_2026_12_13.json](benchmarks/stage2_evidence_2026_12_13.json)
 
 ---
 
-## Metrics Summary (30-Second Overview)
+## 📊 Metrics Summary (30-Second Overview)
 
-Evidence labels: `MEASURED` (reproduced on current commit & dataset), `REPORTED` (from prior run log, not re-executed here), `RECALCULATED` (computed from verified raw counts), `ESTIMATED` (extrapolated, not measured on target hardware), `NOT MEASURED`.
+Evidence labels: `MEASURED` (reproduced on current commit & dataset), `REPORTED` (from prior run log, not re-executed here), `RECALCULATED` (computed from verified raw counts), `ESTIMATED` (extrapolated, not measured on target hardware), `NOT MEASURED` / `NOT VALIDATED`.
 
 | Metric | Result | Evaluation Scope | Status |
 |---|---:|---|---|
-| **UA/EU End-to-End Exact Match** | **97.66%** (`1,291/1,322`, 95% CI `[96.69, 98.34]`) | `false_negatives/manifest.csv` (5 labeled hard-case categories, `POST /recognize`) | `MEASURED` / `RECALCULATED` |
-| **Hard-Condition Detection Rate** | **95.67%** (`287/300`, 95% CI `[92.73, 97.45]`) | `false_negatives/06_hard_conditions` (no text GT, `POST /recognize`) | `MEASURED` |
-| **OCR Exact Match (Modern UA, Unseen Plates)** | **99.59%** (`2,409/2,419`, 95% CI `[99.24, 99.78]`) | `test_ocr_2025` (`0` SHA-256 dups, zero plate-string overlap) | `MEASURED` |
-| **CCPD Stress Detector Recall** | **100.0%** (`700/700` across 7 subsets) | Foreign-domain Chinese plates (`ccpd_db/blur/fn/rotate/tilt/weather/challenge`, detector only) | `MEASURED` |
-| **Single-Frame False Positive Rate** | **2.00%** (`4/200`, 95% CI `[0.78, 5.03]`) | `hard_neg` zero-plate images (`POST /recognize`) | `MEASURED` |
-| **Event-Level False Acceptance Rate** | `<0.01%` claimed / **NOT VALIDATED** | `POST /stream/frame` (blocked by panic defect at `src/domain/tracker.rs:107`; whitelist not implemented) | `NOT MEASURED` |
-| **HTTP Short Load Throughput** | **78.8 req/s** (`1,000/1,000` ok, `0` timeouts) | 1,000 reqs (`4` clients, `2×2` workers, `736×1321` JPEG, Ryzen 9 9950X) | `MEASURED` |
-| **HTTP Short Load p95 / p99 Latency** | **60.22 ms** / **63.96 ms** (max `72.47 ms`) | Same 1,000-request short load benchmark (`mean 50.67 ms`, `p50 49.22 ms`) | `MEASURED` |
-| **24–72 h Long-Running Soak Test** | Not available | Multi-camera stability, memory leak & thermal throttle verification | `NOT MEASURED` |
+| 🎯 **UA End-to-End Exact Match** | **97.66%** (`1,291/1,322`, 95% CI `[96.69, 98.34]`) | `false_negatives/manifest.csv` (5 labeled hard-case categories, `POST /recognize`) | `MEASURED` / `RECALCULATED` |
+| 🔍 **Hard-Condition Detection Rate** | **95.67%** (`287/300`, 95% CI `[92.73, 97.45]`) | `false_negatives/06_hard_conditions` (no text GT, `POST /recognize`) | `MEASURED` |
+| 🔤 **OCR Exact Match (Modern UA)** | **99.59%** (`2,409/2,419` unseen, CI `[99.24, 99.78]`; **`0.066%` CER**) | `test_ocr_2025`: `0` exact image duplicates; `34/2,453` (`1.39%`) plate-string overlaps; separate unseen-plate eval (`2,419` imgs) | `MEASURED` |
+| 📐 **Detector Quality (`UA val`, `A16W8`)** | **P `93.30%` / R `97.15%`** (`mIoU 0.899`, `0.0756 FP/img`) | `2,461` imgs (`2,665` GT boxes, `IoU ≥ 0.50`, `conf ≥ 0.25`); PyTorch `mAP@50 = 97.22%`, `mAP@50:95 = 80.06%` (`REPORTED`) | `MEASURED` |
+| 🇨🇳 **CCPD Stress Detector Recall** | **100.0%** (`700/700` across 7×100 subsets, `v2.2 A16W8`) | Foreign-domain Chinese plates (detector only; separate historical `test_ccpd_hard` `800` imgs `v2 INT8` = `99.88%` `REPORTED`) | `MEASURED` |
+| 🚫 **Single-Frame False Positive Rate** | **2.00%** (`4/200`, 95% CI `[0.78, 5.03]`) | `hard_neg` zero-plate images (`POST /recognize`) | `MEASURED` |
+| 🔐 **Temporal 3-Frame Negative Check** | **0.00%** (`0/200` locked, 95% CI `[0.00, 1.88]`) | `POST /stream/frame` (`tracker.rs:107` fixed in `0412112`); `<0.01%` event-level FAR **NOT VALIDATED** (needs `~30,000` real negative events) | `MEASURED` (`n=200`) / `NOT VALIDATED` (`<0.01%`) |
+| ⚡ **HTTP Short Load Throughput** | **78.8 req/s** (`1,000/1,000` ok, `0` timeouts) | `1,000` reqs (`4` clients, `2×2` workers, `736×1321` JPEG, Ryzen 9 9950X) | `MEASURED` |
+| ⏱️ **HTTP Short Load p95 / p99 Latency** | **60.22 ms** / **63.96 ms** (max `72.47 ms`) | Same `1,000`-req short load (`mean 50.67 ms`, `p50 49.22 ms`; sequential `mean 24.35 ms`) | `MEASURED` |
+| ⏳ **24–72 h Long-Running Soak Test** | Not available | Multi-camera stability, memory leak & thermal throttle verification | `NOT MEASURED` |
 
-> **Important:** Test-set accuracy is **not** production accuracy. `false_negatives/manifest.csv` is a curated difficult-case benchmark, not a random traffic sample. Do not use this service for unattended automated barrier control without fixing `src/domain/tracker.rs:107` and validating event-level FAR on real negative approaches.
+> ⚠️ **Important:** Test-set accuracy is **not** production accuracy. `false_negatives/manifest.csv` is a curated hard-case benchmark, not a random traffic sample. Do **not** deploy for unattended automated barrier control until event-level False Acceptance Rate is validated on `≥30,000` real negative vehicle approaches and an external whitelist/authorization layer is integrated.
 
 ---
 
-## 1. End-to-End & OCR Accuracy
+## 🎯 1. End-to-End & OCR Accuracy
 
 ### 1.1 End-to-End Exact Match (`POST /recognize`, `MEASURED`)
 
-Measured on live `POST /recognize` (`workers=2, intra_threads=2`, commit `21bde4a`). Includes detector misses, warp errors, OCR errors, and Joint Anti-FP Gate rejections.
+Evaluated on live `POST /recognize` (`workers=2, intra_threads=2`). Includes detector misses, warp errors, OCR decoding errors, and Joint Anti-FP Gate rejections.
 
 | Category (`false_negatives/manifest.csv`) | Images | Detected | Detection Rate (95% Wilson CI) | Exact Matches | End-to-End Exact Match (95% Wilson CI) |
 |---|---:|---:|---:|---:|---:|
@@ -53,38 +65,70 @@ Measured on live `POST /recognize` (`workers=2, intra_threads=2`, commit `21bde4
 | **Weighted Aggregate (labeled only)** | **1,322** | **1,320** | **99.85%** `[99.45, 99.96]` | **1,291** | **97.66%** `[96.69, 98.34]` |
 | `06_hard_conditions` *(no text GT)* | 300 | 287 | **95.67%** `[92.73, 97.45]` | N/A | No text ground truth |
 
-### 1.2 OCR-Only Accuracy (`CCT-XS v2.2 GAB A16W8`, Pre-Cropped Plates)
+### 1.2 End-to-End Failure Stage Decomposition (`1,322` Labeled Images, `MEASURED`)
 
-OCR-only metrics evaluate `cct_xs_v22_gab_144x72_a16w8.onnx` directly on ground-truth crops (not directly comparable to full-frame end-to-end accuracy).
+Exact attribution of all `31` non-exact-match outcomes (`1,291 / 1,320 = 97.80%` conditional exact match among accepted detections):
 
-| Test Split | Full Split (`n`) | Full Split Exact (`REPORTED`) | Unseen-Plate Subset (`n`) | Unseen-Plate Exact (`MEASURED`, 95% CI) | Split Integrity |
-|---|---:|---:|---:|---:|---|
-| `test_ocr_2025` (modern UA) | 2,453 | 99.59% | 2,419 | **99.59%** (`2,409/2,419`) `[99.24, 99.78]` | `0` SHA-256 dups; 1.39% plate overlap |
-| `test_transit` (red transit) | 2,075 | 99.08% | 2,066 | **99.08%** (`2,047/2,066`) `[98.57, 99.41]` | `0` SHA-256 dups; 0.43% plate overlap |
-| `test_options2_2d` (2–3 line) | 928 | 95.47% | 737 | **94.30%** (`695/737`) `[92.39, 95.76]` | `0` SHA-256 dups; 20.58% plate overlap |
-| `test_ocr_1995` (legacy UA) | 3,579 | 99.41% | 667 | **98.95%** (`660/667`) `[97.85, 99.49]` | **738 SHA-256 dups**; 81.36% plate overlap |
-| `test_custom` (vanity) | 649 | 94.76% | 473 | **94.50%** (`447/473`) `[92.07, 96.22]` | **66 SHA-256 dups**; 27.12% plate overlap |
-| `test_synth` (10-char EU + jitter) | 3,000 | 91.03% | — | — | Synthetic (`REPORTED`) |
-| `val_all` (full validation) | 11,744 | 96.534% | — | — | Full val (`REPORTED`; `val_all[:1000]` = 99.70%) |
+| Pipeline Stage | Failures | Share of `1,322` | Notes |
+|---|---:|---:|---|
+| Raw detector miss (`conf < 0.25`) | **0** | 0.00% | Detector localized a plate candidate on all `1,322/1,322` labeled images |
+| Geometry / aspect gate rejection | **0** | 0.00% | Zero valid plates rejected by geometry filter |
+| Joint Anti-FP Gate rejection | **2** | 0.15% | Both in `05_custom` (detected by YOLO, filtered by non-standard `ocr_conf`/`entropy` gate) |
+| OCR decoding error (incl. warp/crop) | **29** | 2.19% | Character substitution/insertion/deletion on accepted detections |
+| Character normalization error | **0** | 0.00% | Zero cases where raw OCR matched GT but normalization corrupted it |
+| **Total Non-Exact Outcomes** | **31** | **2.34%** | `1,291` exact matches + `31` failures = `1,322` |
+
+### 1.3 OCR Character-Level Metrics & Strict vs Normalized Exact Match (`MEASURED`)
+
+Direct evaluation of `cct_xs_v22_gab_144x72_a16w8.onnx` on ground-truth plate crops (not directly comparable to full-frame E2E). **Strict Exact Match** compares the raw decoded string directly against raw GT; **Normalized Exact Match** applies `normalize_canonical()` (uppercase, strip non-alphanumeric, map 12 Cyrillic homoglyphs `АВСЕНІКМОРТХ` → Latin `ABCEHIKMOPTX`).
+
+| Test Split (`n`) | Strict Exact | Normalized Exact (95% CI) | Unseen-Plate Exact (`n`) | Char Acc | CER | Sub / Ins / Del | Top Character Confusions (`GT→Pred`) |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `test_ocr_2025` (`2,453`) | **99.59%** | **99.59%** `[99.25, 99.78]` | **99.59%** (`2,409/2,419`) | **99.934%** | **0.066%** | `0.041 / 0.010 / 0.015%` | `T→X (1)`, `M→H (1)`, `O→C (1)`, `0→8 (1)` |
+| `test_transit` (`2,075`) | **99.08%** | **99.08%** `[98.57, 99.41]` | **99.08%** (`2,047/2,066`) | **99.873%** | **0.127%** | `0.127 / 0.000 / 0.000%` | `7→2 (2)`, `4→2 (2)`, `0→1 (2)` |
+| `test_options2_2d` (`928`) | **95.47%** | **95.47%** `[93.94, 96.63]` | **94.30%** (`695/737`) | **97.876%** | **2.124%** | `1.376 / 0.344 / 0.404%` | `1→0 (3)`, `8→5 (3)`, `8→7 (2)`, `7→2 (2)` |
+| `test_custom` (`649`) | **94.76%** | **94.76%** `[92.77, 96.23]` | **94.50%** (`447/473`) | **98.564%** | **1.436%** | `0.663 / 0.387 / 0.387%` | `Й→И (3)`, `B→8 (2)`, `Л→N (1)`, `Q→O (1)` |
+| `test_ocr_1995` (`3,579`) | — | `99.41%` (`REPORTED`) | **98.95%** (`660/667`) | — | — | — | Contains `738` SHA-256 dups (see §6) |
+| `test_synth` (`3,000`) | — | `91.03%` (`REPORTED`) | — | — | — | — | Synthetic 10-char EU + jitter |
+| `val_all` (`11,744`) | — | `96.534%` (`REPORTED`) | — | — | — | — | Full val (`val_all[:1000]` = `99.70%`) |
 
 ---
 
-## 2. Detection & Foreign-Domain Robustness
+## 🔍 2. Detection Quality, EU Coverage & Foreign-Domain Robustness
 
-### 2.1 Ukrainian Detector Recall (`YOLO26n-pose v2.2`, `448×448`)
+### 2.1 Detector Localization Quality (`YOLO26n-pose v2.2`, `448×448`)
 
-| Split | Samples | Result | Status |
-|---|---:|---:|---|
-| `UA val` (`IoU ≥ 0.50`) | 2,461 imgs | **97.22%** (Square: **97.48%**) | `REPORTED` (PyTorch eval) |
-| `UA test_wog` (`A16W8`) | 156 imgs | **100.00%** (`156/156`) | `MEASURED` |
-| `UA test_kpi` (`IoU ≥ 0.50`) | 299 imgs | **92.38%** (Wide: **97.48%**, Square: 87.18%) | `REPORTED` (PyTorch eval) |
-| `hard_conditions` (PyTorch eval / HTTP `06_hard_conditions`) | 233 / 300 imgs | **100.0%** (`REPORTED`) / **95.67%** (`MEASURED` HTTP) | `REPORTED` / `MEASURED` |
+Deployed `yolo26n_pose_v22_448_a16w8.onnx` evaluated via greedy confidence-sorted matching (`IoU ≥ 0.50`, `conf ≥ 0.25`) alongside PyTorch Ultralytics `mAP` from `eval_metrics.json`:
 
-### 2.2 CCPD Foreign-Domain Stress Test (`MEASURED`, 100 Images per Subset)
+| Split | Images / GT Boxes | Precision (`A16W8`) | Recall (`A16W8`) | FP / Image | Mean IoU | PyTorch `mAP@0.50` / `mAP@0.50:0.95` (`REPORTED`) | Status |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `UA val` | `2,461` / `2,665` | **93.30%** | **97.15%** (`2,589/2,665`) | `0.0756` | **0.8990** | `97.22%` / `80.06%` (Pose `96.79%` / `94.33%`) | `MEASURED` / `REPORTED` |
+| `UA test_wog` | `156` / `157` | **94.01%** | **100.00%** (`157/157`) | `0.0641` | **0.8636** | — | `MEASURED` |
+| `UA test_kpi` | `299` / `315` | **84.80%** | **92.06%** (`290/315`) | `0.1739` | **0.9010** | `88.43%` / `72.64%` (Pose `81.62%` / `74.91%`) | `MEASURED` / `REPORTED` |
+| `hard_conditions` | `233` (PT) / `300` (HTTP) | — | **100.0%** (PT) / **95.67%** (HTTP) | — | — | — | `REPORTED` / `MEASURED` |
 
-CCPD contains **Chinese license plates** whose characters are outside the 58-character UA/EU OCR alphabet. Do **not** interpret HTTP acceptance on CCPD as UA/EU OCR accuracy.
+### 2.2 European Country Coverage Matrix
 
-| CCPD Subset (`n=100`) | Raw Detector Recall | Geometry Gate Passed | Live `POST /recognize` Accepted | Filtered by OCR + Joint Anti-FP Gate |
+While the OCR alphabet supports full Latin (`A–Z`, `0–9`) and synthetic EU plates (`test_synth`, `91.03%`), real-world production validation is currently confirmed **only for Ukraine**:
+
+| Country | Real Images Tested | Synthetic Tested | Exact Match | Status |
+|---|---:|---:|---:|---|
+| 🇺🇦 **Ukraine** | `1,322` E2E + `9,684` OCR crops | Included in train | **97.66%** E2E / **99.59%** modern OCR | `MEASURED` |
+| 🇵🇱 Poland | — | In `test_synth` mix | — | `NOT VALIDATED` *(detector recall `95.68%` on Roboflow `car-plate-school` `REPORTED`)* |
+| 🇩🇪 Germany | — | In `test_synth` mix | — | `NOT VALIDATED` |
+| 🇫🇷 France | — | In `test_synth` mix | — | `NOT VALIDATED` |
+| 🇷🇴 Romania | — | In `test_synth` mix | — | `NOT VALIDATED` |
+| 🇨🇿 Czech Republic | — | In `test_synth` mix | — | `NOT VALIDATED` |
+| 🇸🇰 Slovakia | — | In `test_synth` mix | — | `NOT VALIDATED` |
+| 🇪🇺 Other EU | — | `3,000` (`test_synth`) | `91.03%` (synthetic only) | `NOT VALIDATED` (real traffic) |
+
+### 2.3 CCPD Foreign-Domain Stress Test (`MEASURED`, Chinese Plates)
+
+CCPD contains **Chinese license plates** outside the UA/EU OCR alphabet. Do **not** treat CCPD HTTP acceptance as UA/EU OCR accuracy. Two distinct CCPD benchmarks exist:
+1. **Current Audited Stress Test (`v2.2 A16W8`, `700` images = 7 subsets × 100, `MEASURED`):** `100%` (`700/700`) raw detector recall & geometry gate; `464/700` (`66.29%`) accepted by `POST /recognize`.
+2. **Historical Detector-Only Eval (`v2 INT8`, `test_ccpd_hard`, `800` images, `REPORTED`):** `99.88%` (`799/800`) detector recall.
+
+| CCPD Subset (`n=100`, `v2.2 A16W8`) | Raw Detector Recall | Geometry Passed | Live `POST /recognize` Accepted | Filtered by OCR + Anti-FP Gate |
 |---|---:|---:|---:|---:|
 | `ccpd_db` (night/dark) | **100/100 (100.0%)** | 100/100 | 78/100 (78.0%) | 22 |
 | `ccpd_tilt` (perspective) | **100/100 (100.0%)** | 100/100 | 73/100 (73.0%) | 27 |
@@ -94,61 +138,148 @@ CCPD contains **Chinese license plates** whose characters are outside the 58-cha
 | `ccpd_challenge` (extreme) | **100/100 (100.0%)** | 100/100 | 60/100 (60.0%) | 40 |
 | `ccpd_blur` (motion blur) | **100/100 (100.0%)** | 100/100 | 53/100 (53.0%) | 47 |
 
-*(Prior detector-only recall on `test_ccpd_hard` (`800` images, `v2 INT8`): `99.88%`, `REPORTED`.)*
+---
+
+## 🛡️ 3. False-Positive Behavior & Access-Control Boundaries
+
+Four distinct operations must **not** be conflated: **(1)** Recognition accepted by HTTP gate → **(2)** Valid UA/EU format match → **(3)** External whitelist match → **(4)** Barrier authorization. This server implements **(1)** and **(2)** and outputs `canonical_key` / `fuzzy_key`; **(3)** and **(4)** are external.
+
+- **Single-Frame Anti-FP Gate (`src/domain/normalizer.rs`):** Standard DSTU/EU mask matches require `det_conf ≥ 0.25`, `ocr_conf ≥ 0.42`, `len ≥ 6`; non-standard reads require `det_conf ≥ 0.35`, `ocr_conf ≥ 0.60`, `mean_entropy ≤ 1.25`, `len ≥ 3`.
+- **Temporal Tracking (`POST /stream/frame`):** IoU tracking + weighted log-probability fusion + lock after `≥3` consecutive frames (`conf ≥ 0.96`). The `src/domain/tracker.rs:107` multi-detection panic discovered during the initial audit was **fixed in commit `0412112`** with a regression unit test (`handles_multiple_detections_on_first_frame_without_panic`).
+
+### Negative Scenarios & Unsupported-Domain False Acceptance (`MEASURED` / `NOT MEASURED`)
+
+| Scenario | Samples / Events | False Accepts | FAR (95% Wilson CI) | Status |
+|---|---:|---:|---:|---|
+| Zero-plate hard negatives (`POST /recognize`, single-frame) | `200` images | `4` | **2.00%** `[0.78, 5.03]` | `MEASURED` |
+| Zero-plate hard negatives (`POST /stream/frame`, 3-frame lock) | `200` static events | **0** | **0.00%** `[0.00, 1.88]` | `MEASURED` *(cannot validate `<0.01%`)* |
+| **Unsupported-Domain FAR** (CCPD Chinese → any HTTP accept / loose EU mask) | `700` images | `464` | **66.29%** `[62.71, 69.69]` | `MEASURED` *(loose `is_standard_eu_plate`)* |
+| **Unsupported-Domain FAR** (CCPD Chinese → strict UA DSTU mask) | `700` images | `220` | **31.43%** `[28.10, 34.96]` | `MEASURED` |
+| Empty road / vehicles without plates / ad boards / reflections / partial plates | — | — | — | `NOT MEASURED` |
+| Independent negative vehicle approaches (`<0.01%` claim) | `≥30,000` needed | — | **NOT VALIDATED** | `NOT MEASURED` |
 
 ---
 
-## 3. False-Positive & Access-Control Behavior
+## ⚡ 4. Performance, Latency Breakdown & Hardware
 
-- **Single-Frame Anti-FP Gate (`src/domain/normalizer.rs`):** Standard DSTU/EU mask matches require `det_conf >= 0.25`, `ocr_conf >= 0.42`, `len >= 6`; non-standard reads require `det_conf >= 0.35`, `ocr_conf >= 0.60`, `mean_entropy <= 1.25`, `len >= 3`.
-- **Single-Frame Negative FP Rate (`MEASURED`):** `4 / 200` (**`2.00%`**, 95% Wilson CI `[0.78%, 5.03%]`) on `hard_neg` zero-plate images via `POST /recognize`.
-- **Temporal Tracking (`POST /stream/frame`):** Implements IoU tracking + weighted log-probability fusion + lock after 3 frames (`conf >= 0.96`). *(Post-audit update: the `src/domain/tracker.rs:107` multi-detection panic uncovered during the `21bde4a` audit has been fixed with a regression unit test; event-level FAR remains unvalidated until ~30,000 independent negative approaches are tested.)*
-- **Whitelist Matching:** Not implemented in the server (outputs `canonical_key` and `fuzzy_key` for external matching).
-- **Event-Level FAR (`<0.01%` claimed):** **`CLAIMED / NOT INDEPENDENTLY VALIDATED`** (requires ~30,000 independent negative approach events with 0 false accepts for a 95% one-sided upper bound near `0.01%`).
+Measured on **AMD Ryzen 9 9950X (Linux x86_64)** using `samples/00_full_wog_0.jpg` (`736×1321` JPEG), `workers=2, intra_threads=2`. Cold-start + ONNX model load time (`2×2` workers): **`203.9 ms`** (`MEASURED`).
 
----
+### 4.1 Component Latency Breakdown (`200` Sequential Requests, `MEASURED`)
 
-## 4. Performance & Hardware
+| Pipeline Component | Mean | p95 | p99 | Included Work |
+|---|---:|---:|---:|---|
+| HTTP + JPEG decode + JSON (`rtt - total_ms`) | **2.34 ms** | 2.49 ms | 2.57 ms | TCP/HTTP parsing, `image::load_from_memory`, JSON serialize |
+| YOLO Detector (`det_ms`) | **14.56 ms** | 14.88 ms | 16.87 ms | Letterbox `448×448` + `YOLO26n-pose A16W8` ONNX + NMS |
+| Corner Ordering & Geometry (`warp_ms`) | **<0.01 ms** | 0.00 ms | 0.00 ms | Clockwise corner sort + aspect/size validation |
+| Perspective Warp + OCR + Gate (`ocr_ms`) | **7.45 ms** | 8.27 ms | 8.55 ms | Perspective warp `144×72` + `CCT-XS GAB A16W8` + Viterbi + Gate |
+| **Server Total (`total_ms`)** | **22.01 ms** | **22.91 ms** | **24.19 ms** | Full in-process inference |
+| **Client End-to-End RTT** | **24.35 ms** | **25.34 ms** | **26.72 ms** | Full HTTP round-trip |
 
-### 4.1 Short HTTP Load Benchmark (`MEASURED`, x86_64 Ryzen 9 9950X)
+### 4.2 Concurrency Scaling (`2×2` Workers, `200` Reqs/Level, `MEASURED`) & Historical Configs
 
-End-to-end HTTP timing (transfer + JPEG decode + detection + warp + OCR + JSON serialization) on `samples/00_full_wog_0.jpg` (`736×1321` JPEG):
-
-| Benchmark | Requests | Workers × Threads | Clients | Throughput | Mean / p50 / p95 / p99 / Max | Peak RSS | Status |
+| Benchmark / Concurrency | Requests | Workers × Threads | Clients | Throughput | Mean / p50 / p95 / p99 | Peak RSS | Status |
 |---|---:|---|---:|---:|---|---:|---|
-| **1,000-req Short Load** (`v2.2 A16W8`) | 1,000 (20 warmup) | `2 × 2` | 4 | **78.8 req/s** (`0` failed/timeouts) | `50.67 / 49.22 / 60.22 / 63.96 / 72.47 ms` | `313.0 MB` | `MEASURED` |
-| **40-req Single Worker** (`v2.2 A16W8`) | 40 (6 warmup) | `1 × 1` | 1 | **32.3 req/s** | `30.91 / 30.83 / 31.72 / — / — ms` | `114.4 MB` | `REPORTED` |
-| **40-req 4-Worker** (`v2.2 A16W8`) | 40 (6 warmup) | `4 × 1` | 4 | **108.1 req/s** | `35.94 / 35.14 / 41.19 / — / — ms` | `363.7 MB` | `REPORTED` |
-| **40-req 16:9 `448×256`** (`v2.2 GAB`) | 40 (6 warmup) | `4 × 1` | 4 | **163.0 req/s** | `24.18 / 23.81 / 27.06 / — / — ms` | `280.9 MB` | `REPORTED` |
-| **40-req Crop-Only** (`?crop=true`) | 40 (6 warmup) | `2 × 2` | 2 | **257.9 req/s** | `7.54 / 7.31 / 9.04 / — / — ms` | `75.4 MB` | `REPORTED` |
+| Concurrency `1` (`v2.2 A16W8`) | 200 | `2 × 2` | 1 | **40.6 req/s** | `24.59 / 24.35 / 26.43 / 30.47 ms` | — | `MEASURED` |
+| Concurrency `2` (`v2.2 A16W8`) | 200 | `2 × 2` | 2 | **75.1 req/s** | `26.42 / 26.05 / 29.85 / 31.82 ms` | — | `MEASURED` |
+| Concurrency `4` (`v2.2 A16W8`) | 200 | `2 × 2` | 4 | **78.4 req/s** | `50.51 / 49.93 / 60.59 / 63.49 ms` | — | `MEASURED` |
+| Concurrency `8` (`v2.2 A16W8`) | 200 | `2 × 2` | 8 | **75.8 req/s** | `103.62 / 102.56 / 121.78 / 126.27 ms` | — | `MEASURED` |
+| **1,000-req Short Load** (`v2.2 A16W8`) | 1,000 | `2 × 2` | 4 | **78.8 req/s** (`0` errs) | `50.67 / 49.22 / 60.22 / 63.96 ms` (max `72.47`) | `313.0 MB` | `MEASURED` |
+| Single-Worker Baseline (`v2.2 A16W8`) | 40 | `1 × 1` | 1 | **32.3 req/s** | `30.91 / 30.83 / 31.72 / — ms` | `114.4 MB` | `REPORTED` |
+| 4-Worker Throughput (`v2.2 A16W8`) | 40 | `4 × 1` | 4 | **108.1 req/s** | `35.94 / 35.14 / 41.19 / — ms` | `363.7 MB` | `REPORTED` |
+| 16:9 `448×256` Detector (`v2.2 GAB`) | 40 | `4 × 1` | 4 | **163.0 req/s** | `24.18 / 23.81 / 27.06 / — ms` | `280.9 MB` | `REPORTED` |
+| Crop-Only (`?crop=true`) | 40 | `2 × 2` | 2 | **257.9 req/s** | `7.54 / 7.31 / 9.04 / — ms` | `75.4 MB` | `REPORTED` |
 | **24–72 h Long-Running Soak Test** | — | — | — | Not available | Not available | — | `NOT MEASURED` |
 
-### 4.2 Edge Hardware Matrix (`ESTIMATED` — Not Measured on Target SBCs)
-
-Minimum verified footprint on Linux `x86_64`: **25.98 MiB** binary (`27,241,648` B) + **4.65 MiB** default `A16W8` models + **~108–114 MB** Peak RSS (`1×1`).
+### 4.3 Edge Hardware Matrix (`ESTIMATED` — Not Measured on Target SBCs)
 
 | Target Device | Architecture | Min RAM | Recommended Flags | Expected Full-Frame Speed (`ESTIMATED`) |
 |---|---|---:|---|---|
-| Raspberry Pi Zero 2 W | 4× Cortex-A53 @ 1.0 GHz | 512 MB | `--workers 1 --intra-threads 2` (`INT8 448×256`) | ~1.5–3 req/s (`ESTIMATED`) |
+| Raspberry Pi Zero 2 W | 4× Cortex-A53 @ 1.0 GHz | 512 MB | `--workers 1 --intra-threads 2` (`448×256`) | ~1.5–3 req/s (`ESTIMATED`) |
 | Raspberry Pi 3B+ | 4× Cortex-A53 @ 1.4 GHz | 1 GB | `--workers 1 --intra-threads 4` | ~3–5 req/s (`ESTIMATED`) |
 | Raspberry Pi 4 (2 GB+) | 4× Cortex-A72 @ 1.5–1.8 GHz | 2 GB | `--workers 2 --intra-threads 2` | ~8–14 req/s (`ESTIMATED`) |
 | Raspberry Pi 5 (4 GB+) | 4× Cortex-A76 @ 2.4 GHz | 4 GB | `--workers 2 --intra-threads 2` | ~20–32 req/s (`ESTIMATED`) |
 | Orange Pi 5 (RK3588) | 4× A76 + 4× A55 | 4 GB | `--workers 4 --intra-threads 1 --pin-big-cores` | ~35–50 req/s (`ESTIMATED`) |
-| Intel Celeron J4125 | 4× Tremont @ 2.0–2.7 GHz | 4 GB | `--workers 2 --intra-threads 2` (`fp32`) | ~18–28 req/s (`ESTIMATED`) |
+| Intel Celeron J4125 | 4× Tremont @ 2.0–2.7 GHz | 4 GB | `--workers 2 --intra-threads 2` | ~18–28 req/s (`ESTIMATED`) |
 | Intel N100 / N150 | 4× Alder/Twin Lake E-cores | 4 GB | `--workers 4 --intra-threads 1` | ~40–65+ req/s (`ESTIMATED`) |
 
 ---
 
-## 5. Dataset Integrity & Known Limitations
+## ⚙️ 5. Operational Specifications (API, Reliability & Deployment)
 
-Layered leakage audit against `train_v2_ocr.csv` (`266,453` unique image files, `257,176` unique SHA-256 hashes):
-- **Clean image-independent splits (`0` SHA-256 duplicates):** `test_ocr_2025` (`1.39%` plate-string overlap), `test_transit` (`0.43%` plate-string overlap), `test_options2_2d` (`20.58%` plate-string overlap).
-- **Splits with verified exact SHA-256 image overlap:** `test_ocr_1995` (`738/3,579` exact SHA-256 duplicates, `81.36%` plate-string overlap) and `test_custom` (`66/649` exact SHA-256 duplicates, `27.12%` plate-string overlap). Unseen-plate-string exact match is reported separately in Section 1.2.
-- Full methodology and recommended group-split policy: [docs/benchmark/ALPR_BENCHMARK_AUDIT.md](docs/benchmark/ALPR_BENCHMARK_AUDIT.md#6-layered-dataset-leakage-audit-measured).
+### 5.1 API Contract
+
+Max request body: **`16 MiB`** (`DefaultBodyLimit::max(16 * 1024 * 1024)`). Accepts raw image bytes (`image/jpeg`, `image/png`, `image/webp`, `image/bmp`) or `multipart/form-data` (`image` / `file` field).
+
+| Endpoint | Purpose | Status Codes | Status |
+|---|---|---|---|
+| `GET /health` | Readiness, worker config, Linux SoC thermal state | `200 OK` | Implemented |
+| `POST /recognize[?crop=true]` | Single-image detection + OCR + normalization (`?crop=true` skips YOLO) | `200 OK`, `400 Bad Request`, `500 Internal Error` | Implemented |
+| `POST /stream/frame?camera_id=<id>` | Multi-frame IoU tracking + temporal logit fusion + 3-frame lock | `200 OK`, `400 Bad Request`, `500 Internal Error` | Implemented |
+
+<details>
+<summary>Example JSON responses (<code>GET /health</code> &amp; <code>POST /recognize</code>)</summary>
+
+```json
+// GET /health
+{"status":"ok","pool_size":2,"intra_threads":2,"pose_hw":[448,448],"ocr_wh":[144,72],"thermal":{"soc_temp_c":42.5,"state":"normal"}}
+
+// POST /recognize
+{
+  "plates": [{
+    "text": "AA1234BB", "dstu_text": "AA1234BB", "canonical_key": "AA1234BB", "fuzzy_key": "AA123488",
+    "raw_ocr": "AA1234BB", "script": "standard_latin", "shape": "wide",
+    "det_conf": 0.94, "ocr_conf": 0.996, "bbox_xyxy": [210.1, 480.3, 412.7, 526.8], "corners": [...]
+  }],
+  "timings_ms": {"det_ms": 14.5, "warp_ms": 0.0, "ocr_ms": 7.4, "total_ms": 21.9}
+}
+```
+</details>
+
+### 5.2 Reliability Smoke Tests (`MEASURED`, Commit `0412112`)
+
+| Fault / Stress Scenario | Observed Result | Status |
+|---|---|---|
+| Empty request body (`0 B`) | `400 Bad Request` (`missing image field`) | `PASS` |
+| Corrupt JPEG header/bytes | `400 Bad Request` (`invalid or unsupported image payload`) | `PASS` |
+| Unsupported payload (`text/plain`) | `400 Bad Request` | `PASS` |
+| Oversized payload (`17 MiB > 16 MiB` limit) | `400 Bad Request` (rejected cleanly by body limit) | `PASS` |
+| `16` concurrent `/stream/frame` calls on same `camera_id` (`8` threads) | `16/16` returned `200 OK`, zero panics | `PASS` |
+| `/health` check post-fault suite | `200 OK` | `PASS` |
+
+### 5.3 Deployment Requirements
+
+- **OS / Arch:** Tested on Linux `x86_64` (Ubuntu/Debian); Rust + `ort` compiles for Linux `aarch64` (ARM64) — SBC runtime benchmarks `NOT MEASURED`.
+- **Runtime:** ONNX Runtime via `ort 2.0.0-rc.15` (CPU EP default; optional Intel OpenVINO EP via `--features openvino`).
+- **Minimum Resources:** `≥512 MB` RAM (`1×1` uses `~114 MB` RSS), `1–4` CPU cores, `~31 MiB` disk (`25.98 MiB` binary + `4.65 MiB` models).
 
 ---
 
-## 6. Reproducibility & Quick Start
+## 📜 6. Dataset Integrity, Model & Dataset Provenance
+
+### 6.1 Layered Leakage Audit (`MEASURED` vs `train_v2_ocr.csv`: `266,453` files / `257,176` SHA-256)
+
+- **Image-independent (`0` SHA-256 dups):** `test_ocr_2025` (`34/2,453 = 1.39%` plate-string overlap), `test_transit` (`9/2,075 = 0.43%`), `test_options2_2d` (`191/928 = 20.58%`).
+- **Splits with exact SHA-256 overlap:** `test_ocr_1995` (`738/3,579` SHA-256 dups, `81.36%` plate overlap) and `test_custom` (`66/649` SHA-256 dups, `27.12%` plate overlap). Unseen-plate-string accuracy is reported separately in §1.3.
+
+### 6.2 Model & Dataset Provenance & Licensing
+
+> **Legal Notice:** The **MIT License** in [LICENSE](LICENSE) applies to the **Rust server source code**. Model weights and training/evaluation datasets carry separate upstream licenses — verify compliance before commercial deployment.
+
+| Artifact | Origin / Upstream | License / Usage Terms | Role in Project |
+|---|---|---|---|
+| **Rust ALPR Server** (`src/`) | Original (`vlasenkofedor/avto-ocr`) | **MIT** | Production inference service |
+| **ONNX Runtime** (`ort 2.0.0-rc.15`) | Microsoft ONNX Runtime + `pykeio/ort` | **MIT** / Apache-2.0 | Inference runtime |
+| **Detector (`YOLO26n-pose v2.2`)** | Ultralytics YOLO26 architecture, fine-tuned weights | Upstream Ultralytics **AGPL-3.0** (commercial license required for closed-source distribution) | Plate + 4-corner pose detection |
+| **OCR (`CCT-XS v2.2 GAB`)** | `fast-plate-ocr` (ankandrew) architecture + custom 2D-RPB GAB weights | Upstream **MIT** | 58-char UA/EU OCR |
+| **Nomeroff / Auto.RIA datasets** | `ria-com/nomeroff-net` | No explicit commercial license in public index (verify before commercial use) | UA train / val / test |
+| **Synthetic Ukrainian LP (Zenodo)** | PAIS 2024 diffusion dataset (`zenodo.org/records/13342103`) | **CC BY 4.0** | Synthetic UA training/eval |
+| **Roboflow Hard Negatives & KPI** | Roboflow Universe (`vehicle-with-no-license-plate`, `car-plate-school`, `car-no.-plate`) | **CC BY 4.0** | Hard negatives & UA square eval |
+| **CCPD 2019** | `detectRecog/CCPD` | **MIT** | Foreign-domain detector stress test |
+| **IR-LPR / BDD100K** | `mut-deep/IR-LPR`, UC Berkeley BDD100K | **GPL-3.0** / **Non-Commercial** | External eval only (excluded from training) |
+
+---
+
+## 🚀 7. Quick Start, Reproducibility & Stage 3 Roadmap
 
 ### Build, Test & Run
 
@@ -158,45 +289,36 @@ cargo build --release
 ./target/release/rust_tokio_alpr_server --bind 0.0.0.0:8080 --workers 2 --intra-threads 2
 ```
 
-Optional OpenVINO Execution Provider (Intel N100/N150): `cargo build --release --features openvino`.
-
-### Reproduce Benchmarks & Audit
+### Quick `curl` Test
 
 ```bash
-# Short multi-config HTTP benchmark (40 reqs/config):
-python3 benchmarks/run_bench.py --out benchmarks/repro_http.json --n-req 40
-
-# Full independent audit (requires local avto_dataset + live server on :8080):
-python3 benchmarks/independent_audit.py
-```
-
-### HTTP API (`curl`)
-
-```bash
-# Health check (includes Linux SoC thermal telemetry)
 curl -s http://127.0.0.1:8080/health
-
-# Full-frame recognition (multipart)
 curl -s -F "image=@samples/00_full_wog_0.jpg" http://127.0.0.1:8080/recognize
-
-# Full-frame recognition (raw JPEG bytes)
-curl -s --data-binary "@samples/00_full_wog_0.jpg" \
-  -H "Content-Type: image/jpeg" http://127.0.0.1:8080/recognize
-
-# Pre-cropped plate recognition (skips detector)
-curl -s -F "image=@samples/03_crop_cyr_0_ППБ5.jpg" \
-  "http://127.0.0.1:8080/recognize?crop=true"
+curl -s -F "image=@samples/03_crop_cyr_0_ППБ5.jpg" "http://127.0.0.1:8080/recognize?crop=true"
 ```
 
-### Audited Artifact Hashes (`commit 21bde4af3242c169fbb035e875d0c11085d87201`)
+### Reproduce Audits
+
+```bash
+python3 benchmarks/independent_audit.py   # -> benchmarks/audit_2026_12_13.json
+python3 benchmarks/stage2_evidence.py     # -> benchmarks/stage2_evidence_2026_12_13.json
+```
+
+### Audited Model SHA-256 Hashes
 
 - `models/yolo26n_pose_v22_448_a16w8.onnx`: `42af3d4eceaeae6adfeb53f3f09a89c1dd5aff684ff2e9882040a83ff8eb7d9b`
 - `models/cct_xs_v22_gab_144x72_a16w8.onnx`: `0b6412a76cef2dc6124f918eb603f2bb1fbc0c235bbe12994040d24ba834aafe`
 - `models/yolo26n_pose_v2_448x256_a16w8.onnx`: `305d0234419a3d44b0d86da51976394840862d77f25c73f5988df5bda2d862b4`
-- Audit reports: [docs/benchmark/ALPR_BENCHMARK_AUDIT.md](docs/benchmark/ALPR_BENCHMARK_AUDIT.md), [docs/regression_report.md](docs/regression_report.md), [benchmarks/audit_2026_12_13.json](benchmarks/audit_2026_12_13.json)
+
+### Stage 3 Production Qualification (Not Yet Completed)
+
+- [ ] `≥30,000` independent real negative vehicle-approach events to statistically bound event-level FAR near `0.01%`
+- [ ] `24–72 h` multi-camera soak test (RSS drift, p99 stability, queue backpressure, thermal throttling)
+- [ ] Direct hardware benchmarks on Raspberry Pi 5, Orange Pi 5 (RK3588), and Intel N100/N150
+- [ ] Real-traffic EU country validation (Poland, Germany, France, Romania, Czech Republic, Slovakia)
 
 ---
 
 ## License
 
-This project is licensed under the **MIT License** — see [LICENSE](LICENSE) for details.
+Source code is licensed under the **MIT License** — see [LICENSE](LICENSE). See **Section 6.2** for model and dataset provenance.
