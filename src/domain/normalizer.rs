@@ -152,6 +152,9 @@ fn best_confusable_digit(row: &[f32], cur: char) -> Option<(char, f32)> {
 /// Slot-aware probabilistic DSTU Viterbi decoder over the (10 x 58) softmax matrix.
 pub fn viterbi_decode_dstu(probs: &[f32]) -> (String, f32) {
     let vocab = ALPHABET.len();
+    if probs.len() < MAX_PLATE_SLOTS * vocab {
+        return (String::new(), 0.0);
+    }
     let mut chars = Vec::with_capacity(MAX_PLATE_SLOTS);
     let mut confs = Vec::with_capacity(MAX_PLATE_SLOTS);
     for s in 0..MAX_PLATE_SLOTS {
@@ -170,11 +173,12 @@ pub fn viterbi_decode_dstu(probs: &[f32]) -> (String, f32) {
             for s in 2..6 {
                 if !chars[s].is_ascii_digit() {
                     let row = &probs[s * vocab..(s + 1) * vocab];
-                    if let Some((d, dp)) = best_confusable_digit(row, cyr_to_lat(chars[s])) {
-                        if dp >= 0.05 && dp >= confs[s] * 0.15 {
-                            chars[s] = d;
-                            confs[s] = dp;
-                        }
+                    if let Some((d, dp)) = best_confusable_digit(row, cyr_to_lat(chars[s]))
+                        && dp >= 0.05
+                        && dp >= confs[s] * 0.15
+                    {
+                        chars[s] = d;
+                        confs[s] = dp;
                     }
                 }
             }
@@ -198,12 +202,13 @@ pub fn passes_joint_anti_fp_gate(det_conf: f32, ocr_conf: f32, mean_entropy: f32
 
 /// Computes mean Shannon entropy across active (non-pad) OCR slots.
 pub fn active_slot_entropy(probs: &[f32], active_len: usize) -> f32 {
-    if active_len == 0 {
+    let vocab = ALPHABET.len();
+    let slots = active_len.min(MAX_PLATE_SLOTS);
+    if slots == 0 || probs.len() < slots * vocab {
         return 10.0;
     }
-    let vocab = ALPHABET.len();
     let mut sum = 0.0f32;
-    for s in 0..active_len.min(MAX_PLATE_SLOTS) {
+    for s in 0..slots {
         let row = &probs[s * vocab..(s + 1) * vocab];
         let mut h = 0.0f32;
         for &p in row {
@@ -238,5 +243,8 @@ mod tests {
         // UTF-8 safety regression: 8-char mixed ASCII + Cyrillic must never panic
         assert!(!is_standard_ua_plate("AБ123456"));
         let _ = disambiguate_plate("AБ123456");
+        // Truncated OCR tensor safety regression
+        assert_eq!(viterbi_decode_dstu(&[]), (String::new(), 0.0));
+        assert_eq!(active_slot_entropy(&[], 4), 10.0);
     }
 }

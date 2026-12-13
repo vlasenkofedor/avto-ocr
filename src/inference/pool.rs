@@ -64,51 +64,61 @@ impl AlprPool {
             ocr_wh,
         })
     }
+}
 
-    pub async fn recognize_stream(&self, rgb: RgbImage, camera_id: String) -> Result<StreamFrameResponse, AlprError> {
+struct WorkerLease {
+    pool: Arc<Mutex<Vec<(usize, AlprWorker)>>>,
+    item: Option<(usize, AlprWorker)>,
+}
+
+impl WorkerLease {
+    fn acquire(pool: Arc<Mutex<Vec<(usize, AlprWorker)>>>) -> Result<Self, AlprError> {
+        let item = pool.lock().map_err(|_| AlprError::PoolClosed)?.pop().ok_or(AlprError::PoolClosed)?;
+        Ok(Self { pool, item: Some(item) })
+    }
+
+    fn worker_mut(&mut self) -> Result<(usize, &mut AlprWorker), AlprError> {
+        let (idx, worker) = self.item.as_mut().ok_or(AlprError::PoolClosed)?;
+        Ok((*idx, worker))
+    }
+}
+
+impl Drop for WorkerLease {
+    fn drop(&mut self) {
+        if let Some(item) = self.item.take() {
+            let mut guard = self.pool.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.push(item);
+        }
+    }
+}
+
+impl AlprPool {
+    async fn with_worker<R, F>(&self, f: F) -> Result<R, AlprError>
+    where
+        R: Send + 'static,
+        F: FnOnce(&mut AlprWorker) -> Result<R, AlprError> + Send + 'static,
+    {
         let _permit = self.sem.acquire().await.map_err(|_| AlprError::PoolClosed)?;
         let pool = Arc::clone(&self.workers);
         let pin_cores = Arc::clone(&self.pin_cores);
-        let streams = self.streams.clone();
         tokio::task::spawn_blocking(move || {
-            let (idx, mut worker) = pool
-                .lock()
-                .map_err(|_| AlprError::PoolClosed)?
-                .pop()
-                .ok_or(AlprError::PoolClosed)?;
+            let mut lease = WorkerLease::acquire(pool)?;
+            let (idx, worker) = lease.worker_mut()?;
             if !pin_cores.is_empty() {
                 core_affinity::set_for_current(pin_cores[idx % pin_cores.len()]);
             }
-            let res = worker.recognize_stream_frame(&rgb, &camera_id, &streams);
-            if let Ok(mut guard) = pool.lock() {
-                guard.push((idx, worker));
-            }
-            res
+            f(worker)
         })
         .await
         .map_err(|e| AlprError::Inference(e.to_string()))?
     }
 
+    pub async fn recognize_stream(&self, rgb: RgbImage, camera_id: String) -> Result<StreamFrameResponse, AlprError> {
+        let streams = self.streams.clone();
+        self.with_worker(move |worker| worker.recognize_stream_frame(&rgb, &camera_id, &streams)).await
+    }
+
     pub async fn recognize(&self, rgb: RgbImage, force_crop: bool) -> Result<RecognizeResponse, AlprError> {
-        let _permit = self.sem.acquire().await.map_err(|_| AlprError::PoolClosed)?;
-        let pool = Arc::clone(&self.workers);
-        let pin_cores = Arc::clone(&self.pin_cores);
-        tokio::task::spawn_blocking(move || {
-            let (idx, mut worker) = pool
-                .lock()
-                .map_err(|_| AlprError::PoolClosed)?
-                .pop()
-                .ok_or(AlprError::PoolClosed)?;
-            if !pin_cores.is_empty() {
-                core_affinity::set_for_current(pin_cores[idx % pin_cores.len()]);
-            }
-            let res = worker.recognize_image(&rgb, force_crop);
-            if let Ok(mut guard) = pool.lock() {
-                guard.push((idx, worker));
-            }
-            res
-        })
-        .await
-        .map_err(|e| AlprError::Inference(e.to_string()))?
+        self.with_worker(move |worker| worker.recognize_image(&rgb, force_crop)).await
     }
 }

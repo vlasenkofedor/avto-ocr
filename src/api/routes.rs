@@ -1,9 +1,12 @@
+use std::io::Cursor;
+
 use axum::{
     body::Bytes,
-    extract::{Multipart, Query, State},
+    extract::{FromRequest, Multipart, Query, State},
     http::{header::CONTENT_TYPE, HeaderMap},
     Json,
 };
+use image::{ImageReader, Limits, RgbImage};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -12,6 +15,10 @@ use crate::{
     inference::pool::AlprPool,
     thermal::{read_thermal_status, ThermalStatus},
 };
+
+const MAX_IMAGE_DIM: u32 = 8192;
+const MAX_DECODE_ALLOC_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_CAMERA_ID_LEN: usize = 128;
 
 #[derive(Deserialize)]
 pub struct RecognizeQuery {
@@ -50,21 +57,35 @@ pub async fn health(State(pool): State<AlprPool>) -> Json<HealthResponse> {
     })
 }
 
-pub async fn recognize(
-    State(pool): State<AlprPool>,
-    Query(query): Query<RecognizeQuery>,
-    headers: HeaderMap,
+fn decode_image_bounded(raw_bytes: &[u8]) -> Result<RgbImage, AlprError> {
+    let mut reader = ImageReader::new(Cursor::new(raw_bytes))
+        .with_guessed_format()
+        .map_err(|e| AlprError::InvalidImage(e.to_string()))?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIM);
+    limits.max_image_height = Some(MAX_IMAGE_DIM);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
+    reader.limits(limits);
+    let img = reader.decode().map_err(|e| AlprError::InvalidImage(e.to_string()))?;
+    if img.width() == 0 || img.height() == 0 {
+        return Err(AlprError::InvalidImage("image has zero dimensions".to_string()));
+    }
+    Ok(img.to_rgb8())
+}
+
+async fn extract_and_decode_image(
+    pool: &AlprPool,
+    headers: &HeaderMap,
     request: axum::extract::Request,
-) -> Result<Json<RecognizeResponse>, AlprError> {
+) -> Result<RgbImage, AlprError> {
     let ct = headers
         .get(CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    let raw_bytes: Vec<u8> = if ct.starts_with("multipart/form-data") {
-        use axum::extract::FromRequest;
-        let mut mp = Multipart::from_request(request, &pool)
+    let raw_bytes: Bytes = if ct.starts_with("multipart/form-data") {
+        let mut mp = Multipart::from_request(request, pool)
             .await
             .map_err(|e| AlprError::InvalidImage(e.to_string()))?;
         let mut found = None;
@@ -73,7 +94,7 @@ pub async fn recognize(
             if is_preferred || found.is_none() {
                 let data = field.bytes().await.map_err(|e| AlprError::InvalidImage(e.to_string()))?;
                 if !data.is_empty() {
-                    found = Some(data.to_vec());
+                    found = Some(data);
                     if is_preferred {
                         break;
                     }
@@ -82,24 +103,27 @@ pub async fn recognize(
         }
         found.ok_or(AlprError::MissingImage)?
     } else {
-        use axum::extract::FromRequest;
-        let bytes = Bytes::from_request(request, &pool)
+        let bytes = Bytes::from_request(request, pool)
             .await
             .map_err(|e| AlprError::InvalidImage(e.to_string()))?;
         if bytes.is_empty() {
             return Err(AlprError::MissingImage);
         }
-        bytes.to_vec()
+        bytes
     };
 
-    let rgb = tokio::task::spawn_blocking(move || {
-        image::load_from_memory(&raw_bytes)
-            .map(|img| img.to_rgb8())
-            .map_err(|e| AlprError::InvalidImage(e.to_string()))
-    })
-    .await
-    .map_err(|e| AlprError::InvalidImage(e.to_string()))??;
+    tokio::task::spawn_blocking(move || decode_image_bounded(&raw_bytes))
+        .await
+        .map_err(|e| AlprError::InvalidImage(e.to_string()))?
+}
 
+pub async fn recognize(
+    State(pool): State<AlprPool>,
+    Query(query): Query<RecognizeQuery>,
+    headers: HeaderMap,
+    request: axum::extract::Request,
+) -> Result<Json<RecognizeResponse>, AlprError> {
+    let rgb = extract_and_decode_image(&pool, &headers, request).await?;
     let res = pool.recognize(rgb, query.crop).await?;
     Ok(Json(res))
 }
@@ -110,44 +134,12 @@ pub async fn stream_frame(
     headers: HeaderMap,
     request: axum::extract::Request,
 ) -> Result<Json<StreamFrameResponse>, AlprError> {
-    let ct = headers
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let raw_bytes: Vec<u8> = if ct.starts_with("multipart/form-data") {
-        use axum::extract::FromRequest;
-        let mut mp = Multipart::from_request(request, &pool)
-            .await
-            .map_err(|e| AlprError::InvalidImage(e.to_string()))?;
-        let mut found = None;
-        while let Some(field) = mp.next_field().await.map_err(|e| AlprError::InvalidImage(e.to_string()))? {
-            if matches!(field.name(), Some("image" | "file")) || found.is_none() {
-                let data = field.bytes().await.map_err(|e| AlprError::InvalidImage(e.to_string()))?;
-                if !data.is_empty() {
-                    found = Some(data.to_vec());
-                    break;
-                }
-            }
-        }
-        found.ok_or(AlprError::MissingImage)?
-    } else {
-        use axum::extract::FromRequest;
-        let bytes = Bytes::from_request(request, &pool)
-            .await
-            .map_err(|e| AlprError::InvalidImage(e.to_string()))?;
-        if bytes.is_empty() {
-            return Err(AlprError::MissingImage);
-        }
-        bytes.to_vec()
-    };
-    let rgb = tokio::task::spawn_blocking(move || {
-        image::load_from_memory(&raw_bytes)
-            .map(|img| img.to_rgb8())
-            .map_err(|e| AlprError::InvalidImage(e.to_string()))
-    })
-    .await
-    .map_err(|e| AlprError::InvalidImage(e.to_string()))??;
+    if query.camera_id.is_empty() || query.camera_id.len() > MAX_CAMERA_ID_LEN {
+        return Err(AlprError::InvalidImage(format!(
+            "camera_id must be 1..={MAX_CAMERA_ID_LEN} bytes"
+        )));
+    }
+    let rgb = extract_and_decode_image(&pool, &headers, request).await?;
     let res = pool.recognize_stream(rgb, query.camera_id).await?;
     Ok(Json(res))
 }

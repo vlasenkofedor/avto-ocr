@@ -27,14 +27,14 @@ pub fn read_thermal_status() -> ThermalStatus {
             if !name.to_string_lossy().starts_with("thermal_zone") {
                 continue;
             }
-            if let Ok(raw) = fs::read_to_string(entry.path().join("temp")) {
-                if let Ok(mut val) = raw.trim().parse::<f32>() {
-                    if val > 200.0 {
-                        val /= 1000.0;
-                    }
-                    if (0.0..130.0).contains(&val) {
-                        max_temp = Some(max_temp.map_or(val, |m| m.max(val)));
-                    }
+            if let Ok(raw) = fs::read_to_string(entry.path().join("temp"))
+                && let Ok(mut val) = raw.trim().parse::<f32>()
+            {
+                if val > 200.0 {
+                    val /= 1000.0;
+                }
+                if (0.0..130.0).contains(&val) {
+                    max_temp = Some(max_temp.map_or(val, |m| m.max(val)));
                 }
             }
         }

@@ -5,10 +5,12 @@ pub fn order_corners_clockwise(pts: [Point2D; 4]) -> [Point2D; 4] {
     let cx = pts.iter().map(|p| p.0).sum::<f32>() * 0.25;
     let cy = pts.iter().map(|p| p.1).sum::<f32>() * 0.25;
 
-    let mut with_angle: Vec<(f32, Point2D)> = pts
-        .into_iter()
-        .map(|p| ((p.1 - cy).atan2(p.0 - cx), p))
-        .collect();
+    let mut with_angle: [(f32, Point2D); 4] = [
+        ((pts[0].1 - cy).atan2(pts[0].0 - cx), pts[0]),
+        ((pts[1].1 - cy).atan2(pts[1].0 - cx), pts[1]),
+        ((pts[2].1 - cy).atan2(pts[2].0 - cx), pts[2]),
+        ((pts[3].1 - cy).atan2(pts[3].0 - cx), pts[3]),
+    ];
     with_angle.sort_by(|a, b| a.0.total_cmp(&b.0));
 
     let cw: [Point2D; 4] = [with_angle[0].1, with_angle[1].1, with_angle[2].1, with_angle[3].1];
@@ -79,7 +81,11 @@ pub fn decode_yolo_pose(
     conf_thres: f32,
     iou_thres: f32,
 ) -> Vec<PoseDetection> {
+    if num_anchors == 0 || raw.len() < 13 * num_anchors || scale <= 0.0 || !scale.is_finite() {
+        return Vec::new();
+    }
     let (px, py) = pad_xy;
+    let inv_scale = 1.0 / scale;
     let mut cands = Vec::new();
     for i in 0..num_anchors {
         let conf = raw[4 * num_anchors + i];
@@ -90,14 +96,14 @@ pub fn decode_yolo_pose(
         let cy = raw[num_anchors + i];
         let bw = raw[2 * num_anchors + i];
         let bh = raw[3 * num_anchors + i];
-        let x1 = (cx - 0.5 * bw - px) / scale;
-        let y1 = (cy - 0.5 * bh - py) / scale;
-        let x2 = (cx + 0.5 * bw - px) / scale;
-        let y2 = (cy + 0.5 * bh - py) / scale;
+        let x1 = (cx - 0.5 * bw - px) * inv_scale;
+        let y1 = (cy - 0.5 * bh - py) * inv_scale;
+        let x2 = (cx + 0.5 * bw - px) * inv_scale;
+        let y2 = (cy + 0.5 * bh - py) * inv_scale;
         let mut pts = [(0.0f32, 0.0f32); 4];
         for (k, slot) in pts.iter_mut().enumerate() {
-            let kx = (raw[(5 + 2 * k) * num_anchors + i] - px) / scale;
-            let ky = (raw[(6 + 2 * k) * num_anchors + i] - py) / scale;
+            let kx = (raw[(5 + 2 * k) * num_anchors + i] - px) * inv_scale;
+            let ky = (raw[(6 + 2 * k) * num_anchors + i] - py) * inv_scale;
             *slot = (kx, ky);
         }
         cands.push(PoseDetection { conf, bbox_xyxy: [x1, y1, x2, y2], corners: pts });
@@ -130,5 +136,12 @@ mod tests {
         assert_eq!(ordered, [(100.0, 200.0), (300.0, 200.0), (300.0, 250.0), (100.0, 250.0)]);
         let exp = expand_quad_outward(ordered, 0.05, 0.10);
         assert_eq!(exp, [(90.0, 195.0), (310.0, 195.0), (310.0, 255.0), (90.0, 255.0)]);
+    }
+
+    #[test]
+    fn decode_yolo_pose_handles_malformed_or_zero_scale_safely() {
+        assert!(decode_yolo_pose(&[], 10, 1.0, (0.0, 0.0), 0.25, 0.45).is_empty());
+        assert!(decode_yolo_pose(&[0.0; 130], 10, 0.0, (0.0, 0.0), 0.25, 0.45).is_empty());
+        assert!(decode_yolo_pose(&[0.0; 130], 10, f32::NAN, (0.0, 0.0), 0.25, 0.45).is_empty());
     }
 }

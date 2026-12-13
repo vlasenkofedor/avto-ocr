@@ -3,13 +3,19 @@ use ndarray::Array4;
 
 use crate::domain::{geometry::expand_quad_outward, types::Point2D};
 
+#[inline(always)]
 fn sample_bilinear_clamped(raw: &[u8], w: usize, h: usize, x: f32, y: f32) -> [f32; 3] {
-    let x = x.clamp(0.0, (w.saturating_sub(1)) as f32);
-    let y = y.clamp(0.0, (h.saturating_sub(1)) as f32);
+    if w == 0 || h == 0 {
+        return [0.0; 3];
+    }
+    let max_x = w - 1;
+    let max_y = h - 1;
+    let x = x.clamp(0.0, max_x as f32);
+    let y = y.clamp(0.0, max_y as f32);
     let x0 = x.floor() as usize;
     let y0 = y.floor() as usize;
-    let x1 = (x0 + 1).min(w - 1);
-    let y1 = (y0 + 1).min(h - 1);
+    let x1 = (x0 + 1).min(max_x);
+    let y1 = (y0 + 1).min(max_y);
     let dx = x - x0 as f32;
     let dy = y - y0 as f32;
     let w00 = (1.0 - dx) * (1.0 - dy);
@@ -22,9 +28,33 @@ fn sample_bilinear_clamped(raw: &[u8], w: usize, h: usize, x: f32, y: f32) -> [f
     let i01 = (y1 * w + x0) * 3;
     let i11 = (y1 * w + x1) * 3;
     [
-        raw[i00] as f32 * w00 + raw[i10] as f32 * w10 + raw[i01] as f32 * w01 + raw[i11] as f32 * w11,
-        raw[i00 + 1] as f32 * w00 + raw[i10 + 1] as f32 * w10 + raw[i01 + 1] as f32 * w01 + raw[i11 + 1] as f32 * w11,
-        raw[i00 + 2] as f32 * w00 + raw[i10 + 2] as f32 * w10 + raw[i01 + 2] as f32 * w01 + raw[i11 + 2] as f32 * w11,
+        f32::from(raw[i00]) * w00 + f32::from(raw[i10]) * w10 + f32::from(raw[i01]) * w01 + f32::from(raw[i11]) * w11,
+        f32::from(raw[i00 + 1]) * w00 + f32::from(raw[i10 + 1]) * w10 + f32::from(raw[i01 + 1]) * w01 + f32::from(raw[i11 + 1]) * w11,
+        f32::from(raw[i00 + 2]) * w00 + f32::from(raw[i10 + 2]) * w10 + f32::from(raw[i01 + 2]) * w01 + f32::from(raw[i11 + 2]) * w11,
+    ]
+}
+
+#[inline(always)]
+fn sample_bilinear_row(raw: &[u8], w: usize, max_x: usize, row0_off: usize, row1_off: usize, dy: f32, x: f32) -> [f32; 3] {
+    let x = x.clamp(0.0, max_x as f32);
+    let x0 = x.floor() as usize;
+    let x1 = (x0 + 1).min(max_x);
+    let dx = x - x0 as f32;
+    let inv_dy = 1.0 - dy;
+    let w00 = (1.0 - dx) * inv_dy;
+    let w10 = dx * inv_dy;
+    let w01 = (1.0 - dx) * dy;
+    let w11 = dx * dy;
+
+    let i00 = (row0_off + x0) * 3;
+    let i10 = (row0_off + x1) * 3;
+    let i01 = (row1_off + x0) * 3;
+    let i11 = (row1_off + x1) * 3;
+    let _ = w;
+    [
+        f32::from(raw[i00]) * w00 + f32::from(raw[i10]) * w10 + f32::from(raw[i01]) * w01 + f32::from(raw[i11]) * w11,
+        f32::from(raw[i00 + 1]) * w00 + f32::from(raw[i10 + 1]) * w10 + f32::from(raw[i01 + 1]) * w01 + f32::from(raw[i11 + 1]) * w11,
+        f32::from(raw[i00 + 2]) * w00 + f32::from(raw[i10 + 2]) * w10 + f32::from(raw[i01 + 2]) * w01 + f32::from(raw[i11 + 2]) * w11,
     ]
 }
 
@@ -45,8 +75,8 @@ fn solve_homography(dst: [Point2D; 4], src: [Point2D; 4]) -> [f32; 9] {
         }
         m.swap(col, piv);
         let div = if m[col][col].abs() < 1e-12 { 1e-12 } else { m[col][col] };
-        for c in col..9 {
-            m[col][c] /= div;
+        for v in m[col].iter_mut().skip(col) {
+            *v /= div;
         }
         for r in 0..8 {
             if r != col {
@@ -68,6 +98,10 @@ fn solve_homography(dst: [Point2D; 4], src: [Point2D; 4]) -> [f32; 9] {
 pub fn letterbox_pose_into(rgb: &RgbImage, target_hw: (usize, usize), out: &mut Array4<f32>) -> (f32, (f32, f32)) {
     let (th, tw) = target_hw;
     let (sw, sh) = (rgb.width() as usize, rgb.height() as usize);
+    out.fill(114.0 / 255.0);
+    if sw == 0 || sh == 0 || th == 0 || tw == 0 {
+        return (1.0, (0.0, 0.0));
+    }
     let (w, h) = (sw as f32, sh as f32);
     let scale = (th as f32 / h).min(tw as f32 / w);
     let nw = ((w * scale).round() as usize).max(1);
@@ -76,8 +110,9 @@ pub fn letterbox_pose_into(rgb: &RgbImage, target_hw: (usize, usize), out: &mut 
     let left = ((tw as f32 - nw as f32) * 0.5 - 0.1).round().max(0.0) as usize;
     let top = ((th as f32 - nh as f32) * 0.5 - 0.1).round().max(0.0) as usize;
 
-    out.fill(114.0 / 255.0);
-    let slice = out.as_slice_mut().unwrap_or(&mut []);
+    let Some(slice) = out.as_slice_mut() else {
+        return (scale, (left as f32, top as f32));
+    };
     let plane = th * tw;
     let raw = rgb.as_raw();
     let inv_255 = 1.0f32 / 255.0;
@@ -85,13 +120,20 @@ pub fn letterbox_pose_into(rgb: &RgbImage, target_hw: (usize, usize), out: &mut 
     let sy_step = h / nh as f32;
     let y_lim = nh.min(th.saturating_sub(top));
     let x_lim = nw.min(tw.saturating_sub(left));
+    let max_x = sw - 1;
+    let max_y = sh - 1;
 
     for y in 0..y_lim {
-        let sy = (y as f32 + 0.5) * sy_step - 0.5;
+        let sy = ((y as f32 + 0.5) * sy_step - 0.5).clamp(0.0, max_y as f32);
+        let y0 = sy.floor() as usize;
+        let y1 = (y0 + 1).min(max_y);
+        let dy = sy - y0 as f32;
+        let row0_off = y0 * sw;
+        let row1_off = y1 * sw;
         let dy_off = (top + y) * tw + left;
         for x in 0..x_lim {
             let sx = (x as f32 + 0.5) * sx_step - 0.5;
-            let px = sample_bilinear_clamped(raw, sw, sh, sx, sy);
+            let px = sample_bilinear_row(raw, sw, max_x, row0_off, row1_off, dy, sx);
             let di = dy_off + x;
             slice[di] = px[0] * inv_255;
             slice[plane + di] = px[1] * inv_255;
@@ -139,20 +181,46 @@ pub fn warp_plate_to_ocr_into(
 pub fn resize_direct_crop_into(rgb: &RgbImage, target_wh: (usize, usize), out: &mut Array4<f32>) {
     let (tw, th) = target_wh;
     let (sw, sh) = (rgb.width() as usize, rgb.height() as usize);
+    if sw == 0 || sh == 0 || tw == 0 || th == 0 {
+        out.fill(0.0);
+        return;
+    }
     let raw = rgb.as_raw();
     let sx_step = sw as f32 / tw as f32;
     let sy_step = sh as f32 / th as f32;
+    let max_x = sw - 1;
+    let max_y = sh - 1;
     if let Some(dst) = out.as_slice_mut() {
         for y in 0..th {
-            let sy = (y as f32 + 0.5) * sy_step - 0.5;
+            let sy = ((y as f32 + 0.5) * sy_step - 0.5).clamp(0.0, max_y as f32);
+            let y0 = sy.floor() as usize;
+            let y1 = (y0 + 1).min(max_y);
+            let dy = sy - y0 as f32;
+            let row0_off = y0 * sw;
+            let row1_off = y1 * sw;
             for x in 0..tw {
                 let sx = (x as f32 + 0.5) * sx_step - 0.5;
-                let px = sample_bilinear_clamped(raw, sw, sh, sx, sy);
+                let px = sample_bilinear_row(raw, sw, max_x, row0_off, row1_off, dy, sx);
                 let di = (y * tw + x) * 3;
                 dst[di] = px[0];
                 dst[di + 1] = px[1];
                 dst[di + 2] = px[2];
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_sized_images_do_not_panic() {
+        let empty = RgbImage::new(0, 0);
+        let mut pose_buf = Array4::<f32>::zeros((1, 3, 16, 16));
+        let mut ocr_buf = Array4::<f32>::zeros((1, 8, 16, 3));
+        let (sc, _) = letterbox_pose_into(&empty, (16, 16), &mut pose_buf);
+        assert_eq!(sc, 1.0);
+        resize_direct_crop_into(&empty, (16, 8), &mut ocr_buf);
     }
 }

@@ -269,16 +269,14 @@ impl AlprWorker {
         let to0 = Instant::now();
         let mut tracks = Vec::with_capacity(valid.len());
         let mut ocr_skipped_count = 0usize;
-        for ((det, ordered, ratio, shape), (tid, is_locked, cached)) in valid.into_iter().zip(matches) {
-            if is_locked {
-                if let Some(mut plate) = cached {
-                    plate.bbox_xyxy = det.bbox_xyxy;
-                    plate.corners_tl_tr_br_bl = ordered;
-                    plate.det_confidence = det.conf;
-                    ocr_skipped_count += 1;
-                    tracks.push(TrackedPlate { track_id: tid, hits: 3, locked: true, ocr_skipped: true, plate });
-                    continue;
-                }
+        for ((det, ordered, ratio, shape), (tid, hits, is_locked, cached)) in valid.into_iter().zip(matches) {
+            if is_locked && let Some(mut plate) = cached {
+                plate.bbox_xyxy = det.bbox_xyxy;
+                plate.corners_tl_tr_br_bl = ordered;
+                plate.det_confidence = det.conf;
+                ocr_skipped_count += 1;
+                tracks.push(TrackedPlate { track_id: tid, hits, locked: true, ocr_skipped: true, plate });
+                continue;
             }
             warp_plate_to_ocr_into(rgb, &ordered, 0.0, 0.0, self.ocr_wh, &mut self.ocr_buf);
             let inp = TensorRef::from_array_view(self.ocr_buf.view()).map_err(|e| AlprError::Inference(e.to_string()))?;

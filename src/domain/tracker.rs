@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -13,6 +14,9 @@ use crate::domain::{
 };
 
 const PROB_LEN: usize = MAX_PLATE_SLOTS * ALPHABET.len();
+const MAX_CAMERAS: usize = 256;
+const MAX_TRACKS_PER_CAMERA: usize = 64;
+const CAMERA_IDLE_TTL: Duration = Duration::from_secs(300);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TrackedPlate {
@@ -82,17 +86,19 @@ impl Track {
 pub struct CameraTracker {
     next_id: u64,
     tracks: Vec<Track>,
+    last_seen: Instant,
 }
 
 impl Default for CameraTracker {
     fn default() -> Self {
-        Self { next_id: 1, tracks: Vec::new() }
+        Self { next_id: 1, tracks: Vec::new(), last_seen: Instant::now() }
     }
 }
 
 impl CameraTracker {
-    /// Matches detections to active tracks (IoU >= 0.30). Returns (track_id, locked, cached_plate).
-    pub fn match_detections(&mut self, bboxes: &[[f32; 4]]) -> Vec<(u64, bool, Option<PlateResult>)> {
+    /// Matches detections to active tracks (IoU >= 0.30). Returns (track_id, hits, locked, cached_plate).
+    pub fn match_detections(&mut self, bboxes: &[[f32; 4]]) -> Vec<(u64, u32, bool, Option<PlateResult>)> {
+        self.last_seen = Instant::now();
         for t in &mut self.tracks {
             t.misses += 1;
         }
@@ -114,13 +120,18 @@ impl CameraTracker {
                 let t = &mut self.tracks[idx];
                 t.bbox_xyxy = bb;
                 t.misses = 0;
-                out.push((t.id, t.locked, t.last_plate.clone()));
+                if t.locked {
+                    t.hits = t.hits.saturating_add(1);
+                }
+                out.push((t.id, t.hits, t.locked, t.last_plate.clone()));
             } else {
                 let id = self.next_id;
-                self.next_id += 1;
-                self.tracks.push(Track::new(id, bb));
-                matched_track_idx.push(true);
-                out.push((id, false, None));
+                self.next_id = self.next_id.wrapping_add(1).max(1);
+                if self.tracks.len() < MAX_TRACKS_PER_CAMERA {
+                    self.tracks.push(Track::new(id, bb));
+                    matched_track_idx.push(true);
+                }
+                out.push((id, 0, false, None));
             }
         }
         self.tracks.retain(|t| t.misses <= 8);
@@ -177,8 +188,26 @@ pub struct StreamRegistry {
 impl StreamRegistry {
     pub fn with_camera<R>(&self, camera_id: &str, f: impl FnOnce(&mut CameraTracker) -> R) -> Option<R> {
         let mut guard = self.cameras.lock().ok()?;
+        let now = Instant::now();
+        if !guard.contains_key(camera_id) && guard.len() >= MAX_CAMERAS {
+            guard.retain(|_, tr| now.duration_since(tr.last_seen) < CAMERA_IDLE_TTL);
+            if guard.len() >= MAX_CAMERAS
+                && let Some(oldest_key) = guard
+                    .iter()
+                    .min_by_key(|(_, tr)| tr.last_seen)
+                    .map(|(k, _)| k.clone())
+            {
+                guard.remove(&oldest_key);
+            }
+        }
         let tracker = guard.entry(camera_id.to_string()).or_default();
+        tracker.last_seen = now;
         Some(f(tracker))
+    }
+
+    #[cfg(test)]
+    pub fn camera_count(&self) -> usize {
+        self.cameras.lock().map(|g| g.len()).unwrap_or(0)
     }
 }
 
@@ -215,10 +244,11 @@ mod tests {
         assert_eq!(r3.as_ref().map(|x| x.plate.display_plate.as_str()), Some("KA1204BB"));
         assert_eq!(r3.as_ref().map(|x| x.locked), Some(true));
 
-        // Frame 4: already locked -> Early Exit skips OCR!
+        // Frame 4: already locked -> Early Exit skips OCR and increments hits!
         let m4 = tr.match_detections(&[bb]);
-        assert!(m4[0].1);
-        assert_eq!(m4[0].2.as_ref().map(|p| p.display_plate.as_str()), Some("KA1204BB"));
+        assert_eq!(m4[0].1, 4);
+        assert!(m4[0].2);
+        assert_eq!(m4[0].3.as_ref().map(|p| p.display_plate.as_str()), Some("KA1204BB"));
     }
 
     #[test]
@@ -231,5 +261,21 @@ mod tests {
         assert_eq!(matched.len(), 3);
         assert_ne!(matched[0].0, matched[1].0);
         assert_ne!(matched[1].0, matched[2].0);
+    }
+
+    #[test]
+    fn bounds_camera_registry_and_tracks_against_unbounded_growth() {
+        let reg = StreamRegistry::default();
+        for i in 0..(MAX_CAMERAS + 40) {
+            let cid = format!("cam_{i}");
+            assert!(reg.with_camera(&cid, |tr| tr.match_detections(&[])).is_some());
+        }
+        assert!(reg.camera_count() <= MAX_CAMERAS);
+
+        let mut tr = CameraTracker::default();
+        let many: Vec<[f32; 4]> = (0..100).map(|i| [i as f32 * 50.0, 0.0, i as f32 * 50.0 + 30.0, 20.0]).collect();
+        let res = tr.match_detections(&many);
+        assert_eq!(res.len(), 100);
+        assert!(tr.tracks.len() <= MAX_TRACKS_PER_CAMERA);
     }
 }
