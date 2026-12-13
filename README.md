@@ -44,7 +44,7 @@ All v2 ONNX models are included directly in `models/` (under GitHub's 100 MB fil
 | `yolo26n_pose_v2_448_int8.onnx` | 3.5 MB | `448×448` | Pure INT8 detector (smallest RAM on 512 MB SBCs) |
 | `yolo26n_pose_v2_448x256_int8.onnx` | 3.5 MB | `448×256` | Pure INT8 16:9 camera detector |
 | `yolo26n_pose_v2_448_fp32.onnx` | 9.6 MB | `448×448` | Fastest on x86 CPUs without AVX-VNNI |
-| `cct_xs_v22_gab_144x72_a16w8.onnx` | 1.3 MB | `144×72` | **Default** single-pass OCR (**v2.2 Static 2D-RPB / GAB + A16W8**: **99.70%** `val_all[:1000]`, **+0.47%** on `test_synth`, **109.3–163.0 FPS**) |
+| `cct_xs_v22_gab_144x72_a16w8.onnx` | 1.3 MB | `144×72` | **Default** single-pass OCR (**v2.2 GAB + 5-Pass TTA Ensemble Distillation + A16W8**: **99.70%** `val_all[:1000]`, **99.59%** `test_ocr_2025`, **+0.46%** `test_custom`, **108–163 FPS**) |
 | `cct_xs_v22_gab_144x72_int8.onnx` | 1.2 MB | `144×72` | **v2.2 GAB INT8** (**+0.54%** on `test_options2_2d`, **99.60%** `val_all[:1000]`) |
 | `cct_xs_v22_gab_144x72_fp32.onnx` | 3.2 MB | `144×72` | **v2.2 GAB FP32** (fastest on non-VNNI x86 CPUs) |
 | `cct_xs_v21_144x72_a16w8.onnx` | 1.1 MB | `144×72` | Previous v2.1 OCR (A16W8) |
@@ -225,6 +225,16 @@ curl -s --data-binary "@samples/00_full_wog_0.jpg" \
 ```bash
 curl -s -F "image=@samples/03_crop_cyr_0_ППБ5.jpg" \
   "http://127.0.0.1:8080/recognize?crop=true"
+```
+
+### Multi-Frame Video Stream (`POST /stream/frame`, Temporal Logit Fusion + Early Exit)
+
+Accumulates weighted log-probabilities across frames for each tracked plate (`camera_id`) and skips OCR (`0.000 ms`) once consensus locks after 3 frames:
+
+```bash
+curl -s --data-binary "@samples/00_full_wog_0.jpg" \
+  -H "Content-Type: image/jpeg" \
+  "http://127.0.0.1:8080/stream/frame?camera_id=gate1"
 ```
 
 ---
