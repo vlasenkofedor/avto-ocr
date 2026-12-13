@@ -13,6 +13,7 @@ openvino = ["ort/openvino"]
 anyhow = "1"
 axum = { version = "0.8", features = ["multipart"] }
 clap = { version = "4", features = ["derive", "env"] }
+core_affinity = "0.8"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
 ndarray = "0.17"
 ort = { version = "2.0.0-rc.15", features = ["ndarray"] }

@@ -30,6 +30,9 @@ struct Args {
     intra_threads: usize,
     #[arg(long, env = "ALPR_DET_CONF", default_value_t = 0.25)]
     det_conf: f32,
+    /// Pin blocking worker threads to the highest-index (big) CPU cores on heterogeneous ARM SoCs.
+    #[arg(long, env = "ALPR_PIN_BIG_CORES", default_value_t = false)]
+    pin_big_cores: bool,
 }
 
 async fn shutdown_signal() {
@@ -54,7 +57,14 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let args = Args::parse();
-    let pool = AlprPool::new(&args.pose_model, &args.ocr_model, args.workers, args.intra_threads, args.det_conf)?;
+    let pool = AlprPool::new(
+        &args.pose_model,
+        &args.ocr_model,
+        args.workers,
+        args.intra_threads,
+        args.det_conf,
+        args.pin_big_cores,
+    )?;
     tracing::info!(
         "ALPR pool ready: workers={}, intra_threads={}, pose={:?}, ocr={:?}",
         pool.pool_size, pool.intra_threads, pool.pose_hw, pool.ocr_wh
