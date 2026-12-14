@@ -194,17 +194,30 @@ Measured on **AMD Ryzen 9 9950X (Linux x86_64)** using `samples/00_full_wog_0.jp
 | Crop-Only (`?crop=true`) | 40 | `2 × 2` | 2 | **257.9 req/s** | `7.54 / 7.31 / 9.04 / — ms` | `75.4 MB` | `REPORTED` |
 | **24–72 h Long-Running Soak Test** | — | — | — | Not available | Not available | — | `NOT MEASURED` |
 
-### 4.3 Edge Hardware Matrix (`ESTIMATED` — Not Measured on Target SBCs)
+### 4.3 Real ARM64 Hardware Benchmark (`MEASURED`, Raspberry Pi 3 Model B Rev 1.2)
 
-| Target Device | Architecture | Min RAM | Recommended Flags | Expected Full-Frame Speed (`ESTIMATED`) |
-|---|---|---:|---|---|
-| Raspberry Pi Zero 2 W | 4× Cortex-A53 @ 1.0 GHz | 512 MB | `--workers 1 --intra-threads 2` (`448×256`) | ~1.5–3 req/s (`ESTIMATED`) |
-| Raspberry Pi 3B+ | 4× Cortex-A53 @ 1.4 GHz | 1 GB | `--workers 1 --intra-threads 4` | ~3–5 req/s (`ESTIMATED`) |
-| Raspberry Pi 4 (2 GB+) | 4× Cortex-A72 @ 1.5–1.8 GHz | 2 GB | `--workers 2 --intra-threads 2` | ~8–14 req/s (`ESTIMATED`) |
-| Raspberry Pi 5 (4 GB+) | 4× Cortex-A76 @ 2.4 GHz | 4 GB | `--workers 2 --intra-threads 2` | ~20–32 req/s (`ESTIMATED`) |
-| Orange Pi 5 (RK3588) | 4× A76 + 4× A55 | 4 GB | `--workers 4 --intra-threads 1 --pin-big-cores` | ~35–50 req/s (`ESTIMATED`) |
-| Intel Celeron J4125 | 4× Tremont @ 2.0–2.7 GHz | 4 GB | `--workers 2 --intra-threads 2` | ~18–28 req/s (`ESTIMATED`) |
-| Intel N100 / N150 | 4× Alder/Twin Lake E-cores | 4 GB | `--workers 4 --intra-threads 1` | ~40–65+ req/s (`ESTIMATED`) |
+Cross-compiled to `aarch64-unknown-linux-gnu` (`25.91 MiB` stripped binary, `27,170,312` B) and executed directly on **Raspberry Pi 3 Model B Rev 1.2** (`4× ARM Cortex-A53 @ 1.2 GHz`, `894 MB` RAM, `0` swap, Ubuntu `aarch64`, kernel `7.0.0-1024-raspi`). Full HTTP integration & fault-injection suite (`benchmarks/ci_smoke_test.py`) **PASSED** on-device with identical plate predictions (`AB1395IH`, `ППБ5`). Artifact: [benchmarks/rpi3_benchmark_2026_12_14.json](benchmarks/rpi3_benchmark_2026_12_14.json).
+
+| Mode (`Raspberry Pi 3B`, `A16W8`) | Workers × Threads | Clients | Throughput | p50 / p95 / p99 RTT | Detect / OCR Mean | Peak RSS | SoC Temp | Cold Start |
+|---|---|---:|---:|---|---|---:|---:|---:|
+| **Full-frame `448×448`** (`25` reqs) | `1 × 4` | 1 | **0.55 req/s** | `1806.7 / 1834.9 / 1843.8 ms` | `1238.1 / 492.3 ms` | `140.9 MB` | `40.8→45.1 °C` | `4.88 s` |
+| **Full-frame `448×448`** (`25` reqs) | `2 × 2` | 2 | **0.74 req/s** | `2609.2 / 2799.4 / 2851.3 ms` | `1938.1 / 583.5 ms` | `213.0 MB` | `45.1→46.7 °C` | `9.40 s` |
+| **Full-frame 16:9 `448×256`** (`30` reqs) | `1 × 4` | 1 | **0.75 req/s** | `1325.1 / 1366.5 / 1369.8 ms` | `760.8 / 489.4 ms` | `119.8 MB` | `46.2→46.2 °C` | `5.05 s` |
+| **Crop-only (`?crop=true`)** (`50` reqs) | `1 × 4` | 1 | **2.01 req/s** | `493.5 / 518.1 / 525.9 ms` | `0.0 / 489.6 ms` | `84.9 MB` | `45.6→45.1 °C` | `4.99 s` |
+
+> **Hardware finding:** Cortex-A53 (ARMv8.0) lacks ARMv8.2 `dotprod` (`sdot`/`udot`) INT8 instructions, so real `MEASURED` full-frame throughput on Pi 3B (`0.55–0.75 req/s`) is lower than earlier theoretical estimates (`3–5 req/s`), while memory footprint stays comfortably within `894 MB` RAM (`85–141 MB` RSS, `0` swap) with zero thermal throttling (`≤46.7 °C`).
+
+### 4.4 Edge Hardware Matrix (`MEASURED` on Pi 3B; `ESTIMATED` on Other SBCs)
+
+| Target Device | Architecture | Min RAM | Recommended Flags | Full-Frame Speed | Status |
+|---|---|---:|---|---|---|
+| Raspberry Pi Zero 2 W | 4× Cortex-A53 @ 1.0 GHz | 512 MB | `--workers 1 --intra-threads 4` (`448×256`) | ~0.5–0.6 req/s | `ESTIMATED` |
+| **Raspberry Pi 3 Model B** | **4× Cortex-A53 @ 1.2 GHz** | **1 GB** | `--workers 1 --intra-threads 4` (`448×256`) | **0.55–0.75 req/s** (`2.01` crop) | **`MEASURED`** |
+| Raspberry Pi 4 (2 GB+) | 4× Cortex-A72 @ 1.5–1.8 GHz | 2 GB | `--workers 2 --intra-threads 2` | ~2.5–5 req/s | `ESTIMATED` |
+| Raspberry Pi 5 (4 GB+) | 4× Cortex-A76 @ 2.4 GHz (`dotprod`) | 4 GB | `--workers 2 --intra-threads 2` | ~12–22 req/s | `ESTIMATED` |
+| Orange Pi 5 (RK3588) | 4× A76 + 4× A55 (`dotprod`) | 4 GB | `--workers 4 --intra-threads 1 --pin-big-cores` | ~20–35 req/s | `ESTIMATED` |
+| Intel Celeron J4125 | 4× Tremont @ 2.0–2.7 GHz | 4 GB | `--workers 2 --intra-threads 2` | ~12–20 req/s | `ESTIMATED` |
+| Intel N100 / N150 | 4× Alder/Twin Lake (`AVX-VNNI`) | 4 GB | `--workers 4 --intra-threads 1` | ~35–55 req/s | `ESTIMATED` |
 
 ---
 
@@ -253,7 +266,7 @@ Max request body: **`16 MiB`** (`DefaultBodyLimit::max(16 * 1024 * 1024)`). Acce
 
 ### 5.3 Deployment Requirements
 
-- **OS / Arch:** Tested on Linux `x86_64` (Ubuntu/Debian); Rust + `ort` compiles for Linux `aarch64` (ARM64) — SBC runtime benchmarks `NOT MEASURED`.
+- **OS / Arch:** Tested on Linux `x86_64` (Ubuntu) and Linux `aarch64` (**Raspberry Pi 3 Model B Rev 1.2**, `894 MB` RAM, `0` swap). Other SBCs (Pi 5 / RK3588 / N100) remain `ESTIMATED`.
 - **Runtime:** ONNX Runtime via `ort 2.0.0-rc.15` (CPU EP default; optional Intel OpenVINO EP via `--features openvino`).
 - **Minimum Resources:** `≥512 MB` RAM (`1×1` uses `~114 MB` RSS), `1–4` CPU cores, `~31 MiB` disk (`25.98 MiB` binary + `4.65 MiB` models).
 

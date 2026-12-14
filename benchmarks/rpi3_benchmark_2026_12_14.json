@@ -1,0 +1,131 @@
+{
+  "generated_utc": "2026-12-14T16:55:22Z",
+  "board": "Raspberry Pi 3 Model B Rev 1.2",
+  "arch": "aarch64",
+  "kernel": "7.0.0-1024-raspi",
+  "binary_bytes": 27170312,
+  "runs": [
+    {
+      "name": "full_448_1x4_c1",
+      "args": [
+        "--workers",
+        "1",
+        "--intra-threads",
+        "4"
+      ],
+      "endpoint": "/recognize",
+      "requests": 25,
+      "warmup": 3,
+      "concurrency": 1,
+      "cold_start_ms": 4876.8,
+      "wall_s": 45.27,
+      "throughput_req_s": 0.55,
+      "rtt_mean_ms": 1809.56,
+      "rtt_p50_ms": 1806.7,
+      "rtt_p95_ms": 1834.94,
+      "rtt_p99_ms": 1843.77,
+      "rtt_max_ms": 1843.77,
+      "det_mean_ms": 1238.11,
+      "ocr_mean_ms": 492.27,
+      "server_total_mean_ms": 1730.42,
+      "peak_rss_mb": 140.9,
+      "soc_temp_before_c": 40.8,
+      "soc_temp_after_c": 45.1,
+      "sample_plates": [
+        "AB1395IH"
+      ]
+    },
+    {
+      "name": "full_448_2x2_c2",
+      "args": [
+        "--workers",
+        "2",
+        "--intra-threads",
+        "2"
+      ],
+      "endpoint": "/recognize",
+      "requests": 25,
+      "warmup": 3,
+      "concurrency": 2,
+      "cold_start_ms": 9401.5,
+      "wall_s": 33.67,
+      "throughput_req_s": 0.74,
+      "rtt_mean_ms": 2609.76,
+      "rtt_p50_ms": 2609.16,
+      "rtt_p95_ms": 2799.37,
+      "rtt_p99_ms": 2851.34,
+      "rtt_max_ms": 2851.34,
+      "det_mean_ms": 1938.1,
+      "ocr_mean_ms": 583.45,
+      "server_total_mean_ms": 2521.59,
+      "peak_rss_mb": 213.0,
+      "soc_temp_before_c": 45.1,
+      "soc_temp_after_c": 46.7,
+      "sample_plates": [
+        "AB1395IH"
+      ]
+    },
+    {
+      "name": "full_448x256_1x4_c1",
+      "args": [
+        "--workers",
+        "1",
+        "--intra-threads",
+        "4",
+        "--pose-model",
+        "models/yolo26n_pose_v2_448x256_a16w8.onnx"
+      ],
+      "endpoint": "/recognize",
+      "requests": 30,
+      "warmup": 3,
+      "concurrency": 1,
+      "cold_start_ms": 5046.7,
+      "wall_s": 39.93,
+      "throughput_req_s": 0.75,
+      "rtt_mean_ms": 1329.71,
+      "rtt_p50_ms": 1325.13,
+      "rtt_p95_ms": 1366.49,
+      "rtt_p99_ms": 1369.84,
+      "rtt_max_ms": 1369.84,
+      "det_mean_ms": 760.81,
+      "ocr_mean_ms": 489.4,
+      "server_total_mean_ms": 1250.25,
+      "peak_rss_mb": 119.8,
+      "soc_temp_before_c": 46.2,
+      "soc_temp_after_c": 46.2,
+      "sample_plates": [
+        "AB1395IH"
+      ]
+    },
+    {
+      "name": "crop_only_1x4_c1",
+      "args": [
+        "--workers",
+        "1",
+        "--intra-threads",
+        "4"
+      ],
+      "endpoint": "/recognize?crop=true",
+      "requests": 50,
+      "warmup": 5,
+      "concurrency": 1,
+      "cold_start_ms": 4990.3,
+      "wall_s": 24.91,
+      "throughput_req_s": 2.01,
+      "rtt_mean_ms": 496.76,
+      "rtt_p50_ms": 493.5,
+      "rtt_p95_ms": 518.1,
+      "rtt_p99_ms": 525.9,
+      "rtt_max_ms": 525.9,
+      "det_mean_ms": 0.0,
+      "ocr_mean_ms": 489.56,
+      "server_total_mean_ms": 489.58,
+      "peak_rss_mb": 84.9,
+      "soc_temp_before_c": 45.6,
+      "soc_temp_after_c": 45.1,
+      "sample_plates": [
+        "ППБ5"
+      ]
+    }
+  ]
+}

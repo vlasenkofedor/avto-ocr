@@ -66,3 +66,17 @@ Conditional exact match among accepted results: **`1,292 / 1,320 = 97.88%`**.
 
 - **Automated CI:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `11/11` unit tests (including vehicle-swap gap reset, periodic revalidation, out-of-order `frame_id` drop, and bounded registry), release build, and `benchmarks/ci_smoke_test.py` — **ALL PASS**.
 - **Unverified / Stage 3:** `≥30,000` independent real negative approaches, `24–72 h` multi-camera soak test, physical Raspberry Pi 5 / RK3588 benchmarks, and real-traffic EU country datasets.
+
+---
+
+## 6. On-Device ARM64 Verification (`MEASURED`, Raspberry Pi 3 Model B Rev 1.2)
+
+- **Artifact:** [benchmarks/rpi3_benchmark_2026_12_14.json](../../benchmarks/rpi3_benchmark_2026_12_14.json)
+- **Hardware:** Raspberry Pi 3 Model B Rev 1.2 (`4× ARM Cortex-A53 @ 1.2 GHz`, `894 MB` RAM, `0` swap, Ubuntu `aarch64`, kernel `7.0.0-1024-raspi`), `aarch64` stripped binary `25.91 MiB` (`27,170,312` B).
+- **HTTP Integration & Fault-Injection Suite (`benchmarks/ci_smoke_test.py`):** **ALL PASSED** on ARM64.
+- **Measured Performance (`A16W8`):**
+  - `448×448` (`1×4`, c=1): **`0.55 req/s`**, `p50 1806.7 ms` / `p95 1834.9 ms` (`det 1238.1 ms`, `ocr 492.3 ms`), Peak RSS **`140.9 MB`**, SoC temp `40.8→45.1 °C`.
+  - `448×448` (`2×2`, c=2): **`0.74 req/s`**, `p50 2609.2 ms` / `p95 2799.4 ms`, Peak RSS **`213.0 MB`**, SoC temp `45.1→46.7 °C`.
+  - `448×256` 16:9 (`1×4`, c=1): **`0.75 req/s`**, `p50 1325.1 ms` / `p95 1366.5 ms` (`det 760.8 ms`, `ocr 489.4 ms`), Peak RSS **`119.8 MB`**, SoC temp `46.2 °C`.
+  - Crop-only (`?crop=true`, `1×4`, c=1): **`2.01 req/s`**, `p50 493.5 ms` / `p95 518.1 ms`, Peak RSS **`84.9 MB`**, SoC temp `45.6→45.1 °C`.
+
