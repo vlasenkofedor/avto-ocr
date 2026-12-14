@@ -71,7 +71,12 @@ Conditional exact match among accepted results: **`1,292 / 1,320 = 97.88%`**.
 
 ## 6. On-Device ARM64 Verification (`MEASURED`, Raspberry Pi 3 Model B Rev 1.2)
 
-- **Artifact:** [benchmarks/rpi3_benchmark_2026_12_14.json](../../benchmarks/rpi3_benchmark_2026_12_14.json)
+- **Artifacts:** [benchmarks/rpi3_benchmark_2026_12_14.json](../../benchmarks/rpi3_benchmark_2026_12_14.json) (A16W8 baseline) | [benchmarks/rpi3_optimized_2026_12_14.json](../../benchmarks/rpi3_optimized_2026_12_14.json) (FP32 / INT8 / 320×192 / Motion Gate)
+- **Optimized ARMv8.0 Cortex-A53 Results (`performance` governor @ 1.2 GHz):**
+  - `448×256 FP32 + CCT-XS FP32` (`1×4`): **`1.47 req/s`** (`p50 680.3 ms`, `RSS 108.2 MB`), `448×256 INT8 (A8W8)` (`1×4`): **`1.53 req/s`** (`det 345.0 ms`, `RSS 88.8 MB`).
+  - `320×192 FP32 + CCT-XS FP32` (`2×2`, `640px` RTSP sub-stream): **`2.13 req/s`** (`RSS 126.1 MB`); `/stream/frame` (`1×4`): **`2.29 req/s`** (`p50 435.7 ms`, `RSS 92.4 MB`).
+  - `/stream/frame?motion_gate=true` (static scene): **`38.33 req/s`** (`p50 24.9 ms`, `RSS 83.9 MB`).
+  - Crop-only (`?crop=true`, `CCT-XS FP32`): **`7.14 req/s`** (`p50 138.8 ms`, **3.6×** faster than `A16W8`, `RSS 79.2 MB`).
 - **Hardware:** Raspberry Pi 3 Model B Rev 1.2 (`4× ARM Cortex-A53 @ 1.2 GHz`, `894 MB` RAM, `0` swap, Ubuntu `aarch64`, kernel `7.0.0-1024-raspi`), `aarch64` stripped binary `25.91 MiB` (`27,170,312` B).
 - **HTTP Integration & Fault-Injection Suite (`benchmarks/ci_smoke_test.py`):** **ALL PASSED** on ARM64.
 - **Measured Performance (`A16W8`):**

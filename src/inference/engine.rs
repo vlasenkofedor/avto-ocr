@@ -22,7 +22,9 @@ use crate::{
         types::{DetectionMode, PlateResult, PlateShape, Point2D, RecognizeResponse, TimingsMs},
     },
     error::AlprError,
-    inference::image_ops::{letterbox_pose_into, resize_direct_crop_into, warp_plate_to_ocr_into},
+    inference::image_ops::{
+        compute_motion_luma, letterbox_pose_into, resize_direct_crop_into, warp_plate_to_ocr_into,
+    },
     metrics::ServerMetrics,
 };
 
@@ -56,9 +58,14 @@ fn build_session(
     #[cfg(feature = "openvino")]
     {
         builder = builder
-            .with_execution_providers([
-                ort::execution_providers::OpenVINOExecutionProvider::default().build(),
-            ])
+            .with_execution_providers([ort::ep::OpenVINO::default().build()])
+            .map_err(|e| AlprError::Inference(e.to_string()))?;
+    }
+
+    #[cfg(feature = "xnnpack")]
+    {
+        builder = builder
+            .with_execution_providers([ort::ep::XNNPACK::default().build()])
             .map_err(|e| AlprError::Inference(e.to_string()))?;
     }
 
@@ -334,11 +341,13 @@ impl AlprWorker {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn recognize_stream_frame(
         &mut self,
         rgb: &RgbImage,
         camera_id: &str,
         frame_id: Option<u64>,
+        motion_gate: bool,
         registry: &StreamRegistry,
         metrics: &ServerMetrics,
     ) -> Result<StreamFrameResponse, AlprError> {
@@ -354,6 +363,7 @@ impl AlprWorker {
                 camera_id: camera_id.to_string(),
                 frame_id,
                 out_of_order_dropped: true,
+                motion_skipped: false,
                 tracks: Vec::new(),
                 ocr_skipped_count: 0,
                 timings_ms: TimingsMs {
@@ -363,6 +373,35 @@ impl AlprWorker {
                     total_ms: t0.elapsed().as_secs_f32() * 1000.0,
                 },
             });
+        }
+        if motion_gate {
+            let luma = compute_motion_luma(rgb);
+            let moved = registry
+                .with_camera(camera_id, |tr| tr.has_motion(luma))
+                .ok_or(AlprError::PoolClosed)?;
+            if !moved {
+                metrics
+                    .motion_skipped
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let cached_tracks = registry
+                    .with_camera(camera_id, |tr| tr.cached_locked_tracks())
+                    .unwrap_or_default();
+                let skipped_ocr = cached_tracks.len();
+                return Ok(StreamFrameResponse {
+                    camera_id: camera_id.to_string(),
+                    frame_id,
+                    out_of_order_dropped: false,
+                    motion_skipped: true,
+                    tracks: cached_tracks,
+                    ocr_skipped_count: skipped_ocr,
+                    timings_ms: TimingsMs {
+                        det_ms: 0.0,
+                        warp_ms: 0.0,
+                        ocr_ms: 0.0,
+                        total_ms: t0.elapsed().as_secs_f32() * 1000.0,
+                    },
+                });
+            }
         }
         let td0 = Instant::now();
         let dets = {
@@ -468,6 +507,7 @@ impl AlprWorker {
             camera_id: camera_id.to_string(),
             frame_id,
             out_of_order_dropped: false,
+            motion_skipped: false,
             tracks,
             ocr_skipped_count,
             timings_ms: TimingsMs {

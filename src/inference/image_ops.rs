@@ -1,7 +1,34 @@
 use image::RgbImage;
 use ndarray::Array4;
 
-use crate::domain::{geometry::expand_quad_outward, types::Point2D};
+use crate::domain::{
+    geometry::expand_quad_outward,
+    tracker::{MOTION_GRID_H, MOTION_GRID_LEN, MOTION_GRID_W},
+    types::Point2D,
+};
+
+/// Fast nearest-neighbor 64x36 luma thumbnail (~0.05 ms) for Motion Gate.
+pub fn compute_motion_luma(rgb: &RgbImage) -> [u8; MOTION_GRID_LEN] {
+    let mut out = [0u8; MOTION_GRID_LEN];
+    let (sw, sh) = (rgb.width() as usize, rgb.height() as usize);
+    if sw == 0 || sh == 0 {
+        return out;
+    }
+    let raw = rgb.as_raw();
+    for y in 0..MOTION_GRID_H {
+        let sy = (y * sh) / MOTION_GRID_H;
+        let row_off = sy * sw;
+        for x in 0..MOTION_GRID_W {
+            let sx = (x * sw) / MOTION_GRID_W;
+            let i = (row_off + sx) * 3;
+            out[y * MOTION_GRID_W + x] = ((u16::from(raw[i]) * 77
+                + u16::from(raw[i + 1]) * 150
+                + u16::from(raw[i + 2]) * 29)
+                >> 8) as u8;
+        }
+    }
+    out
+}
 
 #[inline(always)]
 fn sample_bilinear_clamped(raw: &[u8], w: usize, h: usize, x: f32, y: f32) -> [f32; 3] {

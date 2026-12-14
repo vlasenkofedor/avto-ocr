@@ -196,23 +196,27 @@ Measured on **AMD Ryzen 9 9950X (Linux x86_64)** using `samples/00_full_wog_0.jp
 
 ### 4.3 Real ARM64 Hardware Benchmark (`MEASURED`, Raspberry Pi 3 Model B Rev 1.2)
 
-Cross-compiled to `aarch64-unknown-linux-gnu` (`25.91 MiB` stripped binary, `27,170,312` B) and executed directly on **Raspberry Pi 3 Model B Rev 1.2** (`4× ARM Cortex-A53 @ 1.2 GHz`, `894 MB` RAM, `0` swap, Ubuntu `aarch64`, kernel `7.0.0-1024-raspi`). Full HTTP integration & fault-injection suite (`benchmarks/ci_smoke_test.py`) **PASSED** on-device with identical plate predictions (`AB1395IH`, `ППБ5`). Artifact: [benchmarks/rpi3_benchmark_2026_12_14.json](benchmarks/rpi3_benchmark_2026_12_14.json).
+Cross-compiled to `aarch64-unknown-linux-gnu` (`-C target-cpu=cortex-a53`, `25.91 MiB` stripped binary) and measured directly on **Raspberry Pi 3 Model B Rev 1.2** (`4× ARM Cortex-A53 @ 1.2 GHz`, `894 MB` RAM, `0` swap, Ubuntu `aarch64`, kernel `7.0.0-1024-raspi`, CPU governor `performance`). Full HTTP integration & fault-injection suite (`benchmarks/ci_smoke_test.py`) **PASSED** on-device with identical plate predictions (`AB1395IH`, `ППБ5`). Artifacts: [rpi3_benchmark_2026_12_14.json](benchmarks/rpi3_benchmark_2026_12_14.json) | [rpi3_optimized_2026_12_14.json](benchmarks/rpi3_optimized_2026_12_14.json).
 
-| Mode (`Raspberry Pi 3B`, `A16W8`) | Workers × Threads | Clients | Throughput | p50 / p95 / p99 RTT | Detect / OCR Mean | Peak RSS | SoC Temp | Cold Start |
-|---|---|---:|---:|---|---|---:|---:|---:|
-| **Full-frame `448×448`** (`25` reqs) | `1 × 4` | 1 | **0.55 req/s** | `1806.7 / 1834.9 / 1843.8 ms` | `1238.1 / 492.3 ms` | `140.9 MB` | `40.8→45.1 °C` | `4.88 s` |
-| **Full-frame `448×448`** (`25` reqs) | `2 × 2` | 2 | **0.74 req/s** | `2609.2 / 2799.4 / 2851.3 ms` | `1938.1 / 583.5 ms` | `213.0 MB` | `45.1→46.7 °C` | `9.40 s` |
-| **Full-frame 16:9 `448×256`** (`30` reqs) | `1 × 4` | 1 | **0.75 req/s** | `1325.1 / 1366.5 / 1369.8 ms` | `760.8 / 489.4 ms` | `119.8 MB` | `46.2→46.2 °C` | `5.05 s` |
-| **Crop-only (`?crop=true`)** (`50` reqs) | `1 × 4` | 1 | **2.01 req/s** | `493.5 / 518.1 / 525.9 ms` | `0.0 / 489.6 ms` | `84.9 MB` | `45.6→45.1 °C` | `4.99 s` |
+| Profile (`Raspberry Pi 3B`) | Workers × Threads | Throughput | Speedup vs `A16W8` | p50 / p95 RTT | Detect / OCR Mean | Peak RSS | SoC Temp |
+|---|---|---:|---:|---|---|---:|---:|
+| *Baseline:* `448×448` `A16W8` (`736×1321` JPG) | `1 × 4` (c=1) | `0.55 req/s` | `1.0×` | `1806.7 / 1834.9 ms` | `1238.1 / 492.3 ms` | `140.9 MB` | `40.8→45.1 °C` |
+| *Baseline:* `448×256` `A16W8` (`736×1321` JPG) | `1 × 4` (c=1) | `0.75 req/s` | `1.4×` | `1325.1 / 1366.5 ms` | `760.8 / 489.4 ms` | `119.8 MB` | `46.2 °C` |
+| **`448×256` `FP32` + `CCT-XS FP32`** (`736×1321` JPG) | `1 × 4` (c=1) | **1.47 req/s** | **2.7×** | `680.3 / 685.8 ms` | `471.9 / 133.1 ms` | `108.2 MB` | `40.2→45.1 °C` |
+| **`448×256` `INT8 (A8W8)` + `CCT-XS INT8`** (`736×1321` JPG) | `1 × 4` (c=1) | **1.53 req/s** | **2.8×** | `646.8 / 666.3 ms` | `345.0 / 230.1 ms` | `88.8 MB` | `44.0→45.1 °C` |
+| **`320×192` `FP32` + `CCT-XS FP32`** (`640px` RTSP sub-stream) | `2 × 2` (c=2) | **2.13 req/s** | **3.9×** | `932.5 / 951.1 ms` | `465.3 / 440.4 ms` | `126.1 MB` | `47.2→48.3 °C` |
+| **`/stream/frame` (`320×192 FP32`, locked stream)** | `1 × 4` (c=1) | **2.29 req/s** | **4.2×** | `435.7 / 438.5 ms` | `278.6 / 132.4 ms` | `92.4 MB` | `48.3 °C` |
+| **`/stream/frame?motion_gate=true`** (static gate scene) | `1 × 4` (c=1) | **38.33 req/s** | **69.7×** | `24.9 / 25.1 ms` | `0.0 / 0.0 ms` | `83.9 MB` | `48.3→47.2 °C` |
+| **Crop-only (`?crop=true`, `CCT-XS FP32`)** | `1 × 4` (c=1) | **7.14 req/s** | **3.6×** *(vs `2.01` `A16W8`)* | `138.8 / 139.4 ms` | `0.0 / 132.1 ms` | `79.2 MB` | `47.2→47.8 °C` |
 
-> **Hardware finding:** Cortex-A53 (ARMv8.0) lacks ARMv8.2 `dotprod` (`sdot`/`udot`) INT8 instructions, so real `MEASURED` full-frame throughput on Pi 3B (`0.55–0.75 req/s`) is lower than earlier theoretical estimates (`3–5 req/s`), while memory footprint stays comfortably within `894 MB` RAM (`85–141 MB` RSS, `0` swap) with zero thermal throttling (`≤46.7 °C`).
+> **Key ARMv8.0 Cortex-A53 insight:** On Cortex-A53 (which lacks ARMv8.2 `dotprod` INT8 instructions), `A16W8` `QLinearConv` falls back to slow scalar dequantization (`489 ms` OCR), whereas **NEON `FP32`** runs OCR in **`132 ms` (3.7× faster, `7.14 req/s`)** and **`INT8 (A8W8)`** cuts `448×256` detector latency from `761 ms` to **`345 ms`**. Combining `320×192 FP32` + `CCT-XS FP32` + `/stream/frame` reaches **`2.13–2.29 req/s`** active and **`38.33 req/s`** on static scenes (`motion_gate=true`) with `79–126 MB` Peak RSS and zero thermal throttling (`≤48.3 °C`). Optional `--features xnnpack` is wired in `Cargo.toml` for custom ONNX Runtime builds with XNNPACK EP.
 
 ### 4.4 Edge Hardware Matrix (`MEASURED` on Pi 3B; `ESTIMATED` on Other SBCs)
 
 | Target Device | Architecture | Min RAM | Recommended Flags | Full-Frame Speed | Status |
 |---|---|---:|---|---|---|
-| Raspberry Pi Zero 2 W | 4× Cortex-A53 @ 1.0 GHz | 512 MB | `--workers 1 --intra-threads 4` (`448×256`) | ~0.5–0.6 req/s | `ESTIMATED` |
-| **Raspberry Pi 3 Model B** | **4× Cortex-A53 @ 1.2 GHz** | **1 GB** | `--workers 1 --intra-threads 4` (`448×256`) | **0.55–0.75 req/s** (`2.01` crop) | **`MEASURED`** |
+| Raspberry Pi Zero 2 W | 4× Cortex-A53 @ 1.0 GHz | 512 MB | `--workers 1 --intra-threads 4` (`320×192 FP32`) | ~1.4–1.8 req/s | `ESTIMATED` |
+| **Raspberry Pi 3 Model B** | **4× Cortex-A53 @ 1.2 GHz** | **1 GB** | `--workers 1 --intra-threads 4` (`320×192` / `448×256` `FP32`/`INT8`) | **1.53–2.29 req/s** (`7.14` crop / `38.3` motion-gated) | **`MEASURED`** |
 | Raspberry Pi 4 (2 GB+) | 4× Cortex-A72 @ 1.5–1.8 GHz | 2 GB | `--workers 2 --intra-threads 2` | ~2.5–5 req/s | `ESTIMATED` |
 | Raspberry Pi 5 (4 GB+) | 4× Cortex-A76 @ 2.4 GHz (`dotprod`) | 4 GB | `--workers 2 --intra-threads 2` | ~12–22 req/s | `ESTIMATED` |
 | Orange Pi 5 (RK3588) | 4× A76 + 4× A55 (`dotprod`) | 4 GB | `--workers 4 --intra-threads 1 --pin-big-cores` | ~20–35 req/s | `ESTIMATED` |
@@ -232,7 +236,7 @@ Max request body: **`16 MiB`** (`DefaultBodyLimit::max(16 * 1024 * 1024)`). Acce
 | `GET /health` | Readiness, worker config, `in_flight`, active cameras/tracks, Linux SoC thermal state | `200 OK` | Implemented |
 | `GET /metrics` | Prometheus histograms (`alpr_request_duration_ms`, `alpr_pool_wait_ms`, `alpr_stage_detect_ms`, `alpr_stage_ocr_ms`) & counters | `200 OK` | Implemented |
 | `POST /recognize[?crop=true]` | Single-image detection + OCR + normalization (`?crop=true` skips YOLO) | `200 OK`, `400 Bad Request`, `500 Internal Error` | Implemented |
-| `POST /stream/frame?camera_id=<id>[&frame_id=<u64>]` | Per-camera serialized IoU tracking, monotonic `frame_id` guard, gap-reset & periodic revalidation (`camera_id`: `1..=128` B) | `200 OK`, `400 Bad Request`, `500 Internal Error` | Implemented |
+| `POST /stream/frame?camera_id=<id>[&frame_id=<u64>][&motion_gate=true]` | Per-camera serialized IoU tracking, monotonic `frame_id` guard, optional 64×36 Motion Gate, gap-reset & periodic revalidation (`camera_id`: `1..=128` B) | `200 OK`, `400 Bad Request`, `500 Internal Error` | Implemented |
 
 <details>
 <summary>Example JSON responses (<code>GET /health</code> &amp; <code>POST /recognize</code>)</summary>

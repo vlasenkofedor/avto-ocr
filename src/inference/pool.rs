@@ -176,13 +176,21 @@ impl AlprPool {
         rgb: RgbImage,
         camera_id: String,
         frame_id: Option<u64>,
+        motion_gate: bool,
     ) -> Result<StreamFrameResponse, AlprError> {
         let cam_lock = self.camera_lock(&camera_id);
         let _cam_guard = cam_lock.lock().await;
         let streams = self.streams.clone();
         let metrics = Arc::clone(&self.metrics);
         self.with_worker(move |worker| {
-            worker.recognize_stream_frame(&rgb, &camera_id, frame_id, &streams, &metrics)
+            worker.recognize_stream_frame(
+                &rgb,
+                &camera_id,
+                frame_id,
+                motion_gate,
+                &streams,
+                &metrics,
+            )
         })
         .await
     }

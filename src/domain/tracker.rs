@@ -19,6 +19,11 @@ const MAX_TRACKS_PER_CAMERA: usize = 64;
 const CAMERA_IDLE_TTL: Duration = Duration::from_secs(300);
 const LOCKED_REVALIDATE_INTERVAL: u32 = 10;
 
+pub const MOTION_GRID_W: usize = 64;
+pub const MOTION_GRID_H: usize = 36;
+pub const MOTION_GRID_LEN: usize = MOTION_GRID_W * MOTION_GRID_H;
+const MOTION_MAD_THRESHOLD: f32 = 4.5;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct TrackedPlate {
     pub track_id: u64,
@@ -33,6 +38,7 @@ pub struct StreamFrameResponse {
     pub camera_id: String,
     pub frame_id: Option<u64>,
     pub out_of_order_dropped: bool,
+    pub motion_skipped: bool,
     pub tracks: Vec<TrackedPlate>,
     pub ocr_skipped_count: usize,
     pub timings_ms: TimingsMs,
@@ -99,6 +105,7 @@ pub struct CameraTracker {
     tracks: Vec<Track>,
     last_seen: Instant,
     last_frame_id: Option<u64>,
+    last_luma: Option<[u8; MOTION_GRID_LEN]>,
 }
 
 impl Default for CameraTracker {
@@ -108,11 +115,52 @@ impl Default for CameraTracker {
             tracks: Vec::new(),
             last_seen: Instant::now(),
             last_frame_id: None,
+            last_luma: None,
         }
     }
 }
 
 impl CameraTracker {
+    /// Returns true if the scene changed enough (or first frame) to run YOLO, false if static.
+    pub fn has_motion(&mut self, luma: [u8; MOTION_GRID_LEN]) -> bool {
+        let Some(prev) = &self.last_luma else {
+            self.last_luma = Some(luma);
+            return true;
+        };
+        let sum_abs: u32 = prev
+            .iter()
+            .zip(luma.iter())
+            .map(|(&a, &b)| u32::from(a.abs_diff(b)))
+            .sum();
+        let mad = sum_abs as f32 / MOTION_GRID_LEN as f32;
+        if mad >= MOTION_MAD_THRESHOLD {
+            self.last_luma = Some(luma);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn cached_locked_tracks(&self) -> Vec<TrackedPlate> {
+        self.tracks
+            .iter()
+            .filter_map(|t| {
+                if t.locked
+                    && let Some(p) = &t.last_plate
+                {
+                    Some(TrackedPlate {
+                        track_id: t.id,
+                        hits: t.hits,
+                        locked: true,
+                        ocr_skipped: true,
+                        plate: p.clone(),
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
     /// Returns false if `frame_id` is stale/out-of-order (`<= last_frame_id`).
     pub fn accept_frame_id(&mut self, frame_id: Option<u64>) -> bool {
         self.last_seen = Instant::now();
@@ -519,6 +567,15 @@ mod tests {
         assert!(!tr.accept_frame_id(Some(10)));
         assert!(!tr.accept_frame_id(Some(9)));
         assert!(tr.accept_frame_id(Some(11)));
+    }
+
+    #[test]
+    fn motion_gate_skips_static_frame_and_wakes_on_change() {
+        let mut tr = CameraTracker::default();
+        let static_scene = [100u8; MOTION_GRID_LEN];
+        assert!(tr.has_motion(static_scene));
+        assert!(!tr.has_motion([101u8; MOTION_GRID_LEN]));
+        assert!(tr.has_motion([120u8; MOTION_GRID_LEN]));
     }
 
     #[test]

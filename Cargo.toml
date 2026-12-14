@@ -9,6 +9,8 @@ description = "CPU-optimized, production-oriented Rust ALPR engine for Ukrainian
 default = []
 # Optional Intel N100/N150 AVX-VNNI / iGPU acceleration via OpenVINO EP:
 openvino = ["ort/openvino"]
+# Optional ARM NEON / x86 acceleration via Google XNNPACK EP (ideal for Raspberry Pi):
+xnnpack = ["ort/xnnpack"]
 
 [dependencies]
 anyhow = "1"

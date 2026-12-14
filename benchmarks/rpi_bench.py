@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""On-device ARM SBC benchmark & verification suite for rust_tokio_alpr_server."""
+"""On-device ARM SBC optimization benchmark suite for rust_tokio_alpr_server."""
 
 from __future__ import annotations
 
@@ -50,7 +50,15 @@ def pct(vals: list[float], p: float) -> float:
     return round(vals[min(len(vals) - 1, int(p / 100.0 * len(vals)))], 2)
 
 
-def bench_config(name: str, args: list[str], path: str, img: bytes, n_warm: int, n_req: int, conc: int) -> dict:
+def bench_config(
+    name: str,
+    args: list[str],
+    path_fn,
+    img: bytes,
+    n_warm: int,
+    n_req: int,
+    conc: int,
+) -> dict:
     temp_before = read_soc_temp_c()
     t_boot = time.perf_counter()
     proc = subprocess.Popen(
@@ -69,15 +77,15 @@ def bench_config(name: str, args: list[str], path: str, img: bytes, n_warm: int,
                 time.sleep(0.05)
         assert cold_ms > 0.0, f"{name}: server failed to start"
 
-        for _ in range(n_warm):
-            post_img(path, img)
+        for i in range(n_warm):
+            post_img(path_fn(i), img)
 
         t0 = time.perf_counter()
         if conc == 1:
-            results = [post_img(path, img) for _ in range(n_req)]
+            results = [post_img(path_fn(n_warm + i), img) for i in range(n_req)]
         else:
             with ThreadPoolExecutor(max_workers=conc) as ex:
-                results = list(ex.map(lambda _: post_img(path, img), range(n_req)))
+                results = list(ex.map(lambda i: post_img(path_fn(n_warm + i), img), range(n_req)))
         wall = time.perf_counter() - t0
 
         rtts = sorted(r[0] for r in results)
@@ -86,12 +94,15 @@ def bench_config(name: str, args: list[str], path: str, img: bytes, n_warm: int,
         tots = [float(r[1]["timings_ms"]["total_ms"]) for r in results]
         rss_mb = read_vmhwm_mb(proc.pid)
         temp_after = read_soc_temp_c()
-        sample_plates = [pl["canonical_key"] for pl in results[0][1].get("plates", [])]
+        body0 = results[-1][1]
+        if "plates" in body0:
+            sample_plates = [pl["canonical_key"] for pl in body0.get("plates", [])]
+        else:
+            sample_plates = [tr["plate"]["canonical_key"] for tr in body0.get("tracks", [])]
 
         res = {
             "name": name,
             "args": args,
-            "endpoint": path,
             "requests": n_req,
             "warmup": n_warm,
             "concurrency": conc,
@@ -111,7 +122,11 @@ def bench_config(name: str, args: list[str], path: str, img: bytes, n_warm: int,
             "soc_temp_after_c": temp_after,
             "sample_plates": sample_plates,
         }
-        print(f"[RPI] {name:24s}: {res['throughput_req_s']:5.2f} req/s | p50={res['rtt_p50_ms']} p95={res['rtt_p95_ms']} ms (det={res['det_mean_ms']} ocr={res['ocr_mean_ms']}) | RSS={rss_mb} MB | T={temp_before}->{temp_after}C | cold={cold_ms}ms | plates={sample_plates}", flush=True)
+        print(
+            f"[RPI] {name:30s}: {res['throughput_req_s']:6.2f} req/s | p50={res['rtt_p50_ms']:7.2f} p95={res['rtt_p95_ms']:7.2f} ms "
+            f"(det={res['det_mean_ms']:6.1f} ocr={res['ocr_mean_ms']:5.1f}) | RSS={rss_mb:5.1f} MB | T={temp_before}->{temp_after}C | plates={sample_plates}",
+            flush=True,
+        )
         return res
     finally:
         proc.terminate()
@@ -120,26 +135,37 @@ def bench_config(name: str, args: list[str], path: str, img: bytes, n_warm: int,
 
 def main() -> None:
     board = Path("/proc/device-tree/model").read_text(errors="ignore").strip("\x00\n ") if Path("/proc/device-tree/model").exists() else platform.machine()
+    gov = Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").read_text().strip() if Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").exists() else "unknown"
     full_img = (ROOT / "samples/00_full_wog_0.jpg").read_bytes()
+    sub_img = (ROOT / "samples/00_full_wog_0_640x360.jpg").read_bytes()
     crop_img = (ROOT / "samples/03_crop_cyr_0_ППБ5.jpg").read_bytes()
 
+    m_448x256_fp32 = ["--pose-model", "models/yolo26n_pose_v2_448x256_fp32.onnx", "--ocr-model", "models/cct_xs_v22_gab_144x72_fp32.onnx"]
+    m_448x256_int8 = ["--pose-model", "models/yolo26n_pose_v2_448x256_int8.onnx", "--ocr-model", "models/cct_xs_v22_gab_144x72_int8.onnx"]
+    m_320x192_fp32 = ["--pose-model", "models/yolo26n_pose_v22_320x192_fp32.onnx", "--ocr-model", "models/cct_xs_v22_gab_144x72_fp32.onnx"]
+
     runs = [
-        bench_config("full_448_1x4_c1", ["--workers", "1", "--intra-threads", "4"], "/recognize", full_img, 3, 25, 1),
-        bench_config("full_448_2x2_c2", ["--workers", "2", "--intra-threads", "2"], "/recognize", full_img, 3, 25, 2),
-        bench_config("full_448x256_1x4_c1", ["--workers", "1", "--intra-threads", "4", "--pose-model", "models/yolo26n_pose_v2_448x256_a16w8.onnx"], "/recognize", full_img, 3, 30, 1),
-        bench_config("crop_only_1x4_c1", ["--workers", "1", "--intra-threads", "4"], "/recognize?crop=true", crop_img, 5, 50, 1),
+        bench_config("448x256_fp32_1x4", ["--workers", "1", "--intra-threads", "4", *m_448x256_fp32], lambda _: "/recognize", full_img, 3, 25, 1),
+        bench_config("448x256_int8_1x4", ["--workers", "1", "--intra-threads", "4", *m_448x256_int8], lambda _: "/recognize", full_img, 3, 25, 1),
+        bench_config("320x192_fp32_1x4_fulljpg", ["--workers", "1", "--intra-threads", "4", *m_320x192_fp32], lambda _: "/recognize", full_img, 3, 30, 1),
+        bench_config("320x192_fp32_1x4_640x360", ["--workers", "1", "--intra-threads", "4", *m_320x192_fp32], lambda _: "/recognize", sub_img, 3, 30, 1),
+        bench_config("320x192_fp32_2x2_640x360", ["--workers", "2", "--intra-threads", "2", *m_320x192_fp32], lambda _: "/recognize", sub_img, 3, 30, 2),
+        bench_config("stream_locked_320x192_640x360", ["--workers", "1", "--intra-threads", "4", *m_320x192_fp32], lambda i: f"/stream/frame?camera_id=gate1&frame_id={i+1}", sub_img, 5, 30, 1),
+        bench_config("stream_motion_gate_static", ["--workers", "1", "--intra-threads", "4", *m_320x192_fp32], lambda i: f"/stream/frame?camera_id=gate2&frame_id={i+1}&motion_gate=true", sub_img, 2, 50, 1),
+        bench_config("crop_only_fp32_1x4", ["--workers", "1", "--intra-threads", "4", *m_320x192_fp32], lambda _: "/recognize?crop=true", crop_img, 5, 50, 1),
     ]
     report = {
         "generated_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "board": board,
+        "cpu_governor": gov,
         "arch": platform.machine(),
         "kernel": platform.release(),
         "binary_bytes": BIN.stat().st_size,
         "runs": runs,
     }
-    out = ROOT / "benchmarks/rpi3_benchmark_2026_12_14.json"
+    out = ROOT / "benchmarks/rpi3_optimized_2026_12_14.json"
     out.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"\nRPI BENCHMARK COMPLETE -> {out}", flush=True)
+    print(f"\nRPI OPTIMIZED BENCHMARK COMPLETE -> {out}", flush=True)
 
 
 if __name__ == "__main__":
